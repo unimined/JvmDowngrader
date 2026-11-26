@@ -7,21 +7,10 @@ import java.nio.FloatBuffer;
 /**
  * Java 9 {@code FloatBuffer} members: the covariant family
  * ({@code flip/clear/position/limit/mark/reset/rewind} return
- * {@code FloatBuffer} on 9+ but {@code Buffer} on 8) plus the new
- * {@code slice(int,int)}.
+ * {@code FloatBuffer} on 9+ but {@code Buffer} on 8). {@code slice(int,int)}
+ * sits on the j13 stub instead — package-private on 9–12, public since 13.
  */
 public class J_N_FloatBuffer {
-
-    @Stub
-    public static FloatBuffer slice(FloatBuffer self, int index, int length) {
-        if (index < 0 || length < 0 || length > self.limit() - index) {
-            throw new IndexOutOfBoundsException("index: " + index + ", length: " + length + ", limit: " + self.limit());
-        }
-        FloatBuffer dup = self.duplicate();
-        dup.limit(index + length);
-        dup.position(index);
-        return dup.slice();
-    }
 
     @Stub
     public static FloatBuffer flip(FloatBuffer self) {

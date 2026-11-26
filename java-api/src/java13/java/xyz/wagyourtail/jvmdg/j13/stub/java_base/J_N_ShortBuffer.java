@@ -40,4 +40,17 @@ public class J_N_ShortBuffer {
         return self;
     }
 
+    /**
+     * {@code slice(int,int)} is public only since 13 — the member exists
+     * package-private on 9–12, so pre-13 callsites still need the stub.
+     */
+    @Stub
+    public static ShortBuffer slice(ShortBuffer self, int index, int length) {
+        Objects.checkFromIndexSize(index, length, self.limit());
+        ShortBuffer dup = self.duplicate();
+        dup.limit(index + length);
+        dup.position(index);
+        return dup.slice();
+    }
+
 }

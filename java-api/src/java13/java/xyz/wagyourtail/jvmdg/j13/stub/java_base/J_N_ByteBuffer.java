@@ -40,4 +40,17 @@ public class J_N_ByteBuffer {
         return self;
     }
 
+    /**
+     * {@code slice(int,int)} is public only since 13 — the member exists
+     * package-private on 9–12, so pre-13 callsites still need the stub.
+     */
+    @Stub
+    public static ByteBuffer slice(ByteBuffer self, int index, int length) {
+        Objects.checkFromIndexSize(index, length, self.limit());
+        ByteBuffer dup = self.duplicate();
+        dup.limit(index + length);
+        dup.position(index);
+        return dup.slice();
+    }
+
 }
