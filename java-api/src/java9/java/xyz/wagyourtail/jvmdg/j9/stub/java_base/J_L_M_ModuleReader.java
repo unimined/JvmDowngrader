@@ -37,7 +37,7 @@ public interface J_L_M_ModuleReader extends Closeable {
         if (!optionalURI.isPresent()) {
             return Optional.empty();
         }
-        return Optional.of(Utils.openUncached(optionalURI.get().toURL()));
+        return Optional.of(Utils.openUrl(optionalURI.get().toURL()));
     }
 
     default Optional<ByteBuffer> read(String name) throws IOException {

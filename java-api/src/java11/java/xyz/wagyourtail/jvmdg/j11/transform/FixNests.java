@@ -174,6 +174,9 @@ public class FixNests implements BoundaryTransform {
                             case Opcodes.INVOKESPECIAL:
                                 method.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKESPECIAL, methodInsn.owner, "jvmdowngrader$nest$" + methodInsn.owner.replace("/", "_") + "$" + methodInsn.name, methodInsn.desc, false));
                                 break;
+                            case Opcodes.INVOKEINTERFACE:
+                                method.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKEINTERFACE, methodInsn.owner, "jvmdowngrader$nest$" + methodInsn.owner.replace("/", "_") + "$" + methodInsn.name, methodInsn.desc, true));
+                                break;
                             default:
                                 throw new RuntimeException("Unexpected opcode: " + insn.getOpcode());
                         }

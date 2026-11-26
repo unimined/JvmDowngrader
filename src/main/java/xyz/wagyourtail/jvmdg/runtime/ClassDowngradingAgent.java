@@ -17,12 +17,21 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class ClassDowngradingAgent implements ClassFileTransformer {
     public static final MethodHandle defineClass;
     public static final boolean DUMP_CLASSES = Boolean.parseBoolean(System.getProperty("jvmdg.dump", "false"));
     private static final Logger LOGGER = Bootstrap.LOGGER.subLogger("Agent");
+    // progress reporting: a one-shot notice when the first real downgrade
+    // starts (covers the provider-init window that otherwise looks like a
+    // hang), then a count throttled by wall time — per-class logging is
+    // trace-level noise on a several-thousand-class run
+    private static final AtomicBoolean firstDowngradeLogged = new AtomicBoolean();
+    private static final AtomicInteger transformedClasses = new AtomicInteger();
+    private static volatile long lastProgressLog;
     private static final int currentVersion;
     private static volatile List<Integer> multiVersions;
 
@@ -127,6 +136,9 @@ public class ClassDowngradingAgent implements ClassFileTransformer {
             }
             LOGGER.trace("Transforming " + className + " from " + version + " to " + currentVersion);
 //        if (loader instanceof DowngradingClassLoader) return bytes; // already handled
+            if (!firstDowngradeLogged.getAndSet(true)) {
+                LOGGER.info("Runtime downgrade starting on " + className + " (" + version + " -> " + currentVersion + ") — first call initializes the provider chain, this may take a while");
+            }
             final AtomicReference<String> resolvedName = new AtomicReference<>(className);
             // bootstrap loads (loader == null) have no ClassLoader to read
             // resources through; use the bootstrap-delegating loader instead
@@ -154,6 +166,12 @@ public class ClassDowngradingAgent implements ClassFileTransformer {
             });
             LOGGER.trace("transform size for " + resolvedName.get() + ": " + (outputs == null ? null : outputs.size()));
             if (outputs == null) return bytes;
+            int count = transformedClasses.incrementAndGet();
+            long now = System.currentTimeMillis();
+            if (now - lastProgressLog > 5000) {
+                lastProgressLog = now;
+                LOGGER.info("Downgraded " + count + " classes so far (latest: " + className + ")");
+            }
             // downgrade() resolves a null name from the class bytes, so this is non-null here
             String name = resolvedName.get();
             bytes = null;

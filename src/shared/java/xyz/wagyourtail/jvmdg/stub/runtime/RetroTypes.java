@@ -402,7 +402,7 @@ public final class RetroTypes {
             Enumeration<URL> resources = cl.getResources(path);
             while (resources.hasMoreElements()) {
                 URL url = resources.nextElement();
-                try (BufferedReader r = new BufferedReader(new InputStreamReader(Utils.openUncached(url), StandardCharsets.UTF_8))) {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(Utils.openUrl(url), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
                         line = line.trim();

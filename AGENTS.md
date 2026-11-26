@@ -556,6 +556,15 @@ Invariants:
   every `jvmdg$`/`jvmdowngrader$` name is a pure function of (class, site).
 - Runtime output stays **ASM-free**; ASM is compile-side (or shaded input)
   only.
+- **Agent mode is single-realm**: `runtime/AgentEntry` is the manifest
+  `Premain-Class`/`Agent-Class` and must reference zero jvmdg classes before
+  `appendToBootstrapClassLoaderSearch(self)` — afterwards the system loader
+  delegates every jvmdg load parent-first to bootstrap, so all core classes
+  (incl. shaded `Type`) are defined exactly once. Loading any jvmdg class
+  from the system loader before the append creates a second copy and later
+  signature links fail with `LinkageError: loader constraint violation`.
+  Bootstrap-loaded classes carry no CodeSource — `getProtectionDomain()
+  .getCodeSource()` is null for realm-B classes.
 - `VersionProvider.priotity` is a published misspelled field — keep it.
 - The agent never `System.exit`s — use `IllegalClassFormatException`.
 - `src/shared` ships inside the api jar — no heavy deps, no ASM.

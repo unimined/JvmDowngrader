@@ -303,8 +303,8 @@ tasks.jar {
             "Implementation-Title" to project.name,
             "Implementation-Version" to project.version,
             "Main-Class" to "xyz.wagyourtail.jvmdg.cli.Main",
-            "Premain-Class" to "xyz.wagyourtail.jvmdg.runtime.Bootstrap",
-            "Agent-Class" to "xyz.wagyourtail.jvmdg.runtime.Bootstrap",
+            "Premain-Class" to "xyz.wagyourtail.jvmdg.runtime.AgentEntry",
+            "Agent-Class" to "xyz.wagyourtail.jvmdg.runtime.AgentEntry",
             "Can-Retransform-Classes" to "true",
             "Automatic-Module-Name" to "xyz.wagyourtail.jvmdg"
         )
@@ -351,8 +351,8 @@ val shadowJar = tasks.register<ShadowJar>("shadowJar") {
             "Implementation-Title" to project.name,
             "Implementation-Version" to project.version,
             "Main-Class" to "xyz.wagyourtail.jvmdg.cli.Main",
-            "Premain-Class" to "xyz.wagyourtail.jvmdg.runtime.Bootstrap",
-            "Agent-Class" to "xyz.wagyourtail.jvmdg.runtime.Bootstrap",
+            "Premain-Class" to "xyz.wagyourtail.jvmdg.runtime.AgentEntry",
+            "Agent-Class" to "xyz.wagyourtail.jvmdg.runtime.AgentEntry",
             "Can-Retransform-Classes" to "true",
             "Automatic-Module-Name" to "xyz.wagyourtail.jvmdg"
         )

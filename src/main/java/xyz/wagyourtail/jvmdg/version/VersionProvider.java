@@ -167,9 +167,15 @@ public abstract class VersionProvider implements TypeRemap {
 
     private static List<ReflectionContributor> loadContributors() {
         List<ReflectionContributor> out = new ArrayList<>();
-        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        // Load through this class's own realm, never the TCCL: impls must
+        // link against the same ReflectionContributor copy this class
+        // resolves. A foreign loader (agent/launcher TCCLs can see the fat
+        // jar's top-level service file while the api jar sits on the
+        // bootstrap classpath) defines the impl against a second interface
+        // copy → ServiceConfigurationError "not a subtype".
+        ClassLoader loader = VersionProvider.class.getClassLoader();
         if (loader == null) {
-            loader = VersionProvider.class.getClassLoader();
+            loader = ClassDowngrader.bootstrapClassLoader;
         }
         for (ReflectionContributor c : ServiceLoader.load(ReflectionContributor.class, loader)) {
             out.add(c);
@@ -748,7 +754,7 @@ public abstract class VersionProvider implements TypeRemap {
             : cl.getResources(StubIndex.RESOURCE);
         String myName = providerKey();
         while (resources.hasMoreElements()) {
-            try (DataInputStream in = new DataInputStream(new BufferedInputStream(Utils.openUncached(resources.nextElement())))) {
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(Utils.openUrl(resources.nextElement())))) {
                 StubIndex.Header header = StubIndex.readHeader(in);
                 checkIndexVersion(header);
                 StubIndex.Snapshot snapshot = StubIndex.read(in, this::resolveStubClass).get(myName);

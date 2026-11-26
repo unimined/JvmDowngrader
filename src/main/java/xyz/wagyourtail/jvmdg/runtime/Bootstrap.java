@@ -97,9 +97,12 @@ public class Bootstrap {
             }
             instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(tmp.toFile()));
         }
-        // add self
-        URL self = ClassDowngrader.class.getProtectionDomain().getCodeSource().getLocation();
-        instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(self.toURI().getPath()));
+        // add self (skipped when jvmdg is already bootstrap-defined — a null
+        // CodeSource means AgentEntry appended this jar before delegating)
+        CodeSource selfCs = ClassDowngrader.class.getProtectionDomain().getCodeSource();
+        if (selfCs != null) {
+            instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(selfCs.getLocation().toURI().getPath()));
+        }
         instrumentation.addTransformer(new ClassDowngradingAgent(), instrumentation.isRetransformClassesSupported());
         if (!instrumentation.isModifiableClass(CodeSource.class) || !instrumentation.isRetransformClassesSupported()) {
             LOGGER.fatal("CodeSource is not modifiable, this will prevent loading signed classes properly!!!");

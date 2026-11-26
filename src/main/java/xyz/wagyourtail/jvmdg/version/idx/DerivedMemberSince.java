@@ -47,7 +47,7 @@ public final class DerivedMemberSince {
             ? ClassLoader.getSystemResources(RESOURCE)
             : cl.getResources(RESOURCE);
         while (resources.hasMoreElements()) {
-            try (InputStream is = Utils.openUncached(resources.nextElement());
+            try (InputStream is = Utils.openUrl(resources.nextElement());
                  BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) {

@@ -450,7 +450,7 @@ public class Flags {
                         foundApi = Collections.singletonList(tmp.toFile());
                         return foundApi;
                     } else {
-                        try (InputStream in = Utils.openUncached(url)) {
+                        try (InputStream in = Utils.openUrl(url)) {
                             try (InputStream in2 = Files.newInputStream(tmp)) {
                                 if (hash(in).equals(hash(in2))) {
                                     foundApi = Collections.singletonList(tmp.toFile());
@@ -465,7 +465,7 @@ public class Flags {
                     url = getJavaApiFromMaven();
                 }
                 if (url != null) {
-                    try (InputStream in = Utils.openUncached(url)) {
+                    try (InputStream in = Utils.openUrl(url)) {
                         Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
                         foundApi = Collections.singletonList(tmp.toFile());
                         return foundApi;
@@ -560,7 +560,7 @@ public class Flags {
             URL url = URI.create("https://maven.wagyourtail.xyz/snapshots/xyz/wagyourtail/jvmdowngrader/jvmdowngrader-java-api/" + version + "/maven-metadata.xml").toURL();
             // get actual latest — parse as plain XML; XMLDecoder is a
             // deserialization codec and unsafe on remote input
-            try (InputStream in = Utils.openUncached(url)) {
+            try (InputStream in = Utils.openUrl(url)) {
                 DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
                 dbf.setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true);
                 try {
@@ -592,12 +592,12 @@ public class Flags {
             // fetch the published sha1 for integrity verification (optional —
             // older artifacts may not publish one)
             String expectedSha1 = null;
-            try (InputStream shaIn = Utils.openUncached(URI.create(url.toString() + ".sha1").toURL())) {
+            try (InputStream shaIn = Utils.openUrl(URI.create(url.toString() + ".sha1").toURL())) {
                 expectedSha1 = readFirstToken(shaIn);
             } catch (IOException ignored) {
             }
             // download
-            try (InputStream in = Utils.openUncached(url)) {
+            try (InputStream in = Utils.openUrl(url)) {
                 Files.copy(in, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             if (expectedSha1 != null) {

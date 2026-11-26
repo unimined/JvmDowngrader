@@ -14,11 +14,16 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.JarURLConnection;
+import java.net.URISyntaxException;
 import java.net.URL;
-import java.net.URLConnection;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 public class Utils {
@@ -167,25 +172,102 @@ public class Utils {
     }
 
     /**
-     * Open {@code url} bypassing the JVM-wide {@link URLConnection} cache —
-     * the JDK caches {@code JarFile} handles by URL, so a jar rewritten
-     * in-place (Gradle daemon/worker reuse across rebuilds) would otherwise
-     * be read through stale offsets ("invalid LOC header").
+     * Open {@code url} for reading. {@code jar:file:} reads go through a
+     * small path-keyed {@link ZipFile} cache: a {@link JarURLConnection}
+     * pays a {@code JarFile} open (manifest parse / per-entry signature
+     * verification) the reader doesn't need — the bytes are consumed for
+     * rewriting, not class-loading — and mtime/size revalidation keeps
+     * in-place jar rewrites (Gradle daemon/worker reuse) fresh without
+     * the JVM-wide URLConnection cache's stale-offset hazard. Other
+     * protocols use the URL's default stream handling.
      */
-    public static InputStream openUncached(URL url) throws IOException {
-        URLConnection conn = url.openConnection();
-        conn.setUseCaches(false);
-        return conn.getInputStream();
+    public static InputStream openUrl(URL url) throws IOException {
+        if ("jar".equals(url.getProtocol())) {
+            InputStream in = openJarEntry(url);
+            if (in != null) {
+                return in;
+            }
+        }
+        return url.openStream();
+    }
+
+    private static final int JAR_CACHE_LIMIT = 128;
+
+    private static final Map<String, CachedJar> JAR_CACHE =
+        new LinkedHashMap<String, CachedJar>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, CachedJar> eldest) {
+                if (size() <= JAR_CACHE_LIMIT) {
+                    return false;
+                }
+                try {
+                    eldest.getValue().zip.close();
+                } catch (IOException ignored) {
+                }
+                return true;
+            }
+        };
+
+    private static final class CachedJar {
+        final ZipFile zip;
+        final long lastModified;
+        final long length;
+
+        CachedJar(ZipFile zip, long lastModified, long length) {
+            this.zip = zip;
+            this.lastModified = lastModified;
+            this.length = length;
+        }
     }
 
     /**
-     * {@link #openUncached(URL)} on the resource URL, falling back to
+     * Reads a {@code jar:file:} entry through the shared {@link ZipFile}
+     * cache, or null when the fast path can't serve it (non-file jar URL,
+     * directory URL, missing entry) — callers then use URLConnection.
+     */
+    private static InputStream openJarEntry(URL url) throws IOException {
+        JarURLConnection jc = (JarURLConnection) url.openConnection();
+        URL jarUrl = jc.getJarFileURL();
+        String entryName = jc.getEntryName();
+        if (!"file".equals(jarUrl.getProtocol()) || entryName == null) {
+            return null;
+        }
+        File f;
+        try {
+            f = new File(jarUrl.toURI());
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            return null;
+        }
+        synchronized (JAR_CACHE) {
+            String key = f.getAbsolutePath();
+            long lastModified = f.lastModified();
+            long length = f.length();
+            CachedJar cj = JAR_CACHE.get(key);
+            if (cj != null && (cj.lastModified != lastModified || cj.length != length)) {
+                try {
+                    cj.zip.close();
+                } catch (IOException ignored) {
+                }
+                JAR_CACHE.remove(key);
+                cj = null;
+            }
+            if (cj == null) {
+                cj = new CachedJar(new ZipFile(f), lastModified, length);
+                JAR_CACHE.put(key, cj);
+            }
+            ZipEntry entry = cj.zip.getEntry(entryName);
+            return entry == null ? null : cj.zip.getInputStream(entry);
+        }
+    }
+
+    /**
+     * {@link #openUrl(URL)} on the resource URL, falling back to
      * {@code getResourceAsStream} when the loader answers streams but not
      * URLs (custom loaders may override only the stream method).
      */
     public static InputStream openResource(ClassLoader loader, String name) throws IOException {
         URL url = loader == null ? ClassLoader.getSystemResource(name) : loader.getResource(name);
-        if (url != null) return openUncached(url);
+        if (url != null) return openUrl(url);
         return loader == null ? ClassLoader.getSystemResourceAsStream(name) : loader.getResourceAsStream(name);
     }
 
@@ -195,7 +277,7 @@ public class Utils {
      */
     public static InputStream openResource(Class<?> base, String name) throws IOException {
         URL url = base.getResource(name);
-        if (url != null) return openUncached(url);
+        if (url != null) return openUrl(url);
         return base.getResourceAsStream(name);
     }
 

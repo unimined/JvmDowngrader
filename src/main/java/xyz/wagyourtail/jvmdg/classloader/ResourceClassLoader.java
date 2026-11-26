@@ -91,7 +91,7 @@ public class ResourceClassLoader extends ClassLoader implements Closeable {
         if (resource == null) {
             return super.findClass(name);
         }
-        try (InputStream is = Utils.openUncached(resource)) {
+        try (InputStream is = Utils.openUrl(resource)) {
             return transformClass(name, Utils.readAllBytes(is));
         } catch (IOException e) {
             throw new ClassNotFoundException(name, e);

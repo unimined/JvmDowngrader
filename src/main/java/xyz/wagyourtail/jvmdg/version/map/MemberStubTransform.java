@@ -716,15 +716,14 @@ public class MemberStubTransform {
     /**
      * Proves that the {@code <init>} invokespecial at {@code initIndex} is a
      * this()/super() constructor delegation whose {@code this} was pushed by
-     * {@code firstIndex} (the method's first real instruction, an ALOAD 0),
-     * i.e. at call entry the operand stack is exactly {@code [this, args...]}
-     * with the tracked ref at the bottom. When that holds, a second ALOAD 0
-     * inserted just after {@code firstIndex} reproduces the stack shape the
-     * javac NEW+DUP pair would have given a {@code new} call site.
+     * the ALOAD 0 at {@code thisIndex}, i.e. at call entry the operand stack
+     * is exactly {@code [this, args...]} with the tracked ref at the bottom.
+     * When that holds, an ALOAD 0 emitted after the retargeted call supplies
+     * the receiver the post-tail needs.
      */
     @VisibleForTesting
-    static boolean verifyThisDelegation(MethodNode method, int firstIndex, int initIndex) {
-        List<Object> atCall = simulateStackRegion(method, firstIndex + 1, initIndex);
+    static boolean verifyThisDelegation(MethodNode method, int thisIndex, int initIndex) {
+        List<Object> atCall = simulateStackRegion(method, thisIndex + 1, initIndex);
         if (atCall == null) {
             return false;
         }
@@ -735,18 +734,45 @@ public class MemberStubTransform {
     /**
      * True when the invokespecial at {@code index} is provably a this()/super()
      * constructor-delegation call: it is inside a constructor, targets this
-     * class or its direct superclass, and the method's first real instruction
-     * pushes {@code this}.
+     * class or its direct superclass, and its receiver is an {@code ALOAD 0}
+     * after which the operand stack holds exactly {@code [this, args...]} at
+     * the call.
+     * <p>
+     * The receiver load is normally the method's first real instruction, but
+     * javac hoists arg computation into locals ahead of it when a delegated
+     * argument is also needed after the call (e.g. {@code super(f = new Foo())}
+     * where {@code f} is a field: the NEW runs before ALOAD 0 so the value
+     * survives for the deferred PUTFIELD). Instructions before the receiver
+     * load are a legal delegation prologue iff they leave the operand stack
+     * empty at the ALOAD 0 — anything else makes the callsite unprovable.
      */
     private static boolean isDelegationCall(MethodNode method, int index, ClassNode classNode, String owner) {
         if (!owner.equals(classNode.name) && !owner.equals(classNode.superName)) {
             return false;
         }
         int first = firstRealInsnIndex(method);
-        return first >= 0 && first < index
-            && method.instructions.get(first).getOpcode() == Opcodes.ALOAD
-            && ((VarInsnNode) method.instructions.get(first)).var == 0
-            && verifyThisDelegation(method, first, index);
+        if (first < 0 || first >= index) {
+            return false;
+        }
+        for (int t = index - 1; t >= first; t--) {
+            AbstractInsnNode insn = method.instructions.get(t);
+            if (insn.getOpcode() == Opcodes.ALOAD && ((VarInsnNode) insn).var == 0
+                && stackEmptyAt(method, first, t)
+                && verifyThisDelegation(method, t, index)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the region {@code [first, index)} provably leaves the operand
+     * stack empty on entry to {@code index} — the legality condition for a
+     * pre-delegation prologue (arg computation hoisted into locals).
+     */
+    private static boolean stackEmptyAt(MethodNode method, int first, int index) {
+        List<Object> at = simulateStackRegion(method, first, index, Collections.<Object>emptyList());
+        return at != null && at.isEmpty();
     }
 
     /** Index of the first non-metadata instruction of {@code method}. */
@@ -769,6 +795,18 @@ public class MemberStubTransform {
      * instruction shape {@link #transferInsn} cannot model.
      */
     private static List<Object> simulateStackRegion(MethodNode method, int startIndex, int initIndex) {
+        return simulateStackRegion(method, startIndex, initIndex, Collections.singletonList(UNINIT));
+    }
+
+    /**
+     * {@link #simulateStackRegion(MethodNode, int, int)} with an explicit
+     * seed stack on entry to {@code startIndex} — an empty seed proves the
+     * region is a self-contained prologue (javac's hoisted pre-delegation
+     * arg computation), where any instruction that leaves net stack behind
+     * must be proven stack-neutral.
+     */
+    private static List<Object> simulateStackRegion(MethodNode method, int startIndex, int initIndex,
+                                                    List<Object> seed) {
         Map<LabelNode, Integer> labels = new HashMap<LabelNode, Integer>();
         for (int i = startIndex; i <= initIndex; i++) {
             AbstractInsnNode insn = method.instructions.get(i);
@@ -779,9 +817,7 @@ public class MemberStubTransform {
         // stacks[i] = abstract operand stack on entry to instruction i.
         @SuppressWarnings("unchecked")
         List<Object>[] stacks = new List[initIndex + 1];
-        List<Object> start = new ArrayList<Object>();
-        start.add(UNINIT);
-        stacks[startIndex] = start;
+        stacks[startIndex] = new ArrayList<Object>(seed);
         Deque<Integer> work = new ArrayDeque<Integer>();
         work.add(startIndex);
         while (!work.isEmpty()) {

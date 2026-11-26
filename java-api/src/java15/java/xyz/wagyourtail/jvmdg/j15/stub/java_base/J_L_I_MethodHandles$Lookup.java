@@ -98,7 +98,7 @@ public class J_L_I_MethodHandles$Lookup {
             URL url = getResource(s + ".class");
             if (url == null) return null;
             try {
-                return Utils.readAllBytes(Utils.openUncached(url));
+                return Utils.readAllBytes(Utils.openUrl(url));
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }

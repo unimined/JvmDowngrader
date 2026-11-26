@@ -9,6 +9,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.instrument.IllegalClassFormatException;
 import java.net.URL;
+import java.security.CodeSource;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
@@ -28,12 +29,7 @@ public class DowngradingClassLoader extends ResourceClassLoader implements Close
 
     public DowngradingClassLoader(ClassDowngrader downgrader) throws IOException {
         super(null);
-        List<File> apiJar = downgrader.flags.findJavaApi();
-        if (apiJar != null) {
-            for (File file : apiJar) {
-                addDelegate(new JarFile(file));
-            }
-        }
+        initDelegates(downgrader);
         this.holder = downgrader;
         logger = holder.logger.subLogger(DowngradingClassLoader.class);
     }
@@ -44,14 +40,34 @@ public class DowngradingClassLoader extends ResourceClassLoader implements Close
 
     public DowngradingClassLoader(ClassDowngrader downgrader, List<ResourceProvider> provider, ClassLoader parent) throws IOException {
         super(provider, parent);
+        initDelegates(downgrader);
+        this.holder = downgrader;
+        logger = holder.logger.subLogger(DowngradingClassLoader.class);
+    }
+
+    private void initDelegates(ClassDowngrader downgrader) throws IOException {
         List<File> apiJar = downgrader.flags.findJavaApi();
         if (apiJar != null) {
             for (File file : apiJar) {
                 addDelegate(new JarFile(file));
             }
         }
-        this.holder = downgrader;
-        logger = holder.logger.subLogger(DowngradingClassLoader.class);
+        // the api jar doesn't carry jvmdg's own core classes, and the
+        // parent may not serve them as resources — in agent mode a
+        // bootstrap-defined copy of this loader has a null parent, and
+        // JDK8 resource lookups don't reach bootstrap-appended jars
+        // (CodeSource is also null there). Delegates are resource-only;
+        // class loading still goes through the parent chain.
+        CodeSource cs = DowngradingClassLoader.class.getProtectionDomain().getCodeSource();
+        if (cs != null && cs.getLocation() != null) {
+            addDelegate(new URL[]{cs.getLocation()});
+        }
+        // system-classpath delegate: an empty-URL loader resolves purely
+        // through its implicit system-classloader parent, covering realms
+        // where CodeSource was null — the core jar is on java.class.path
+        // in every supported invocation (-javaagent appends it, -cp/-jar
+        // carry it). Listed last so the api jar still wins on overlap.
+        addDelegate(new URL[]{});
     }
 
     private ClassDowngrader currentVersionDowngrader() {
@@ -145,7 +161,7 @@ public class DowngradingClassLoader extends ResourceClassLoader implements Close
                 try {
                     URL url = findResource(s + ".class");
                     if (url == null) return null;
-                    return Utils.readAllBytes(Utils.openUncached(url));
+                    return Utils.readAllBytes(Utils.openUrl(url));
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }

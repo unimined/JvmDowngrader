@@ -131,20 +131,23 @@ public class HandleStubber {
                     intf = (owner.access & Opcodes.ACC_INTERFACE) != 0;
                     MethodNode found = null;
                     int num = 0;
+                    String prefix = HandleMethodNode.namePrefix(method.name, handle.getTag());
                     for (MethodNode mn : owner.methods) {
                         if (mn instanceof HandleMethodNode) {
+                            // name uniqueness is per-prefix: distinct refs in
+                            // the same caller must not share caller$0
+                            if (mn.name.startsWith(prefix)) {
+                                num++;
+                            }
                             Handle h = ((HandleMethodNode) mn).ref;
                             if (h.getTag() == handle.getTag() &&
                                 h.getOwner().equals(handle.getOwner()) &&
                                 h.getName().equals(handle.getName()) &&
                                 h.getDesc().equals(handle.getDesc()) &&
-                                h.isInterface() == handle.isInterface()) {
-                                if (!mn.desc.equals(hStaticDesc.getDescriptor())) {
-                                    num++;
-                                } else {
-                                    found = mn;
-                                    break;
-                                }
+                                h.isInterface() == handle.isInterface() &&
+                                mn.desc.equals(hStaticDesc.getDescriptor())) {
+                                found = mn;
+                                break;
                             }
                         }
                     }
@@ -225,20 +228,21 @@ public class HandleStubber {
 
                     MethodNode found = null;
                     int num = 0;
+                    String prefix = HandleMethodNode.namePrefix(method.name, handle.getTag());
                     for (MethodNode mn : owner.methods) {
                         if (mn instanceof HandleMethodNode) {
+                            if (mn.name.startsWith(prefix)) {
+                                num++;
+                            }
                             Handle h = ((HandleMethodNode) mn).ref;
                             if (h.getTag() == handle.getTag() &&
                                 h.getOwner().equals(handle.getOwner()) &&
                                 h.getName().equals(handle.getName()) &&
                                 h.getDesc().equals(handle.getDesc()) &&
-                                h.isInterface() == handle.isInterface()) {
-                                if (!mn.desc.equals(desc)) {
-                                    num++;
-                                } else {
-                                    found = mn;
-                                    break;
-                                }
+                                h.isInterface() == handle.isInterface() &&
+                                mn.desc.equals(desc)) {
+                                found = mn;
+                                break;
                             }
                         }
                     }
@@ -341,14 +345,14 @@ public class HandleStubber {
 
         public HandleMethodNode(String caller, Handle ref, int num) {
             super(Opcodes.ASM9);
-            caller = caller.replace("<", "$").replace(">", "$");
             this.ref = ref;
-            if (ref.getTag() == Opcodes.H_NEWINVOKESPECIAL) {
-                name = "jvmdowngrader$construct$";
-            } else {
-                name = "jvmdowngrader$call$";
-            }
-            name += caller + "$" + num;
+            name = namePrefix(caller, ref.getTag()) + num;
+        }
+
+        public static String namePrefix(String caller, int tag) {
+            caller = caller.replace("<", "$").replace(">", "$");
+            return (tag == Opcodes.H_NEWINVOKESPECIAL ? "jvmdowngrader$construct$" : "jvmdowngrader$call$")
+                + caller + "$";
         }
 
     }

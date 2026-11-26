@@ -45,16 +45,19 @@ public interface TransformContributor {
     void contribute(Anchor anchor, ClassDowngrader downgrader, List<Stage> out);
 
     /**
-     * Discover contributors via {@link ServiceLoader} (TCCL, falling back
-     * to this interface's loader), sorted by class name for deterministic
+     * Discover contributors via {@link ServiceLoader} through this
+     * interface's own realm (never the TCCL — impls must link against the
+     * same TransformContributor copy this class resolves; a foreign
+     * agent/launcher loader can define the impl against a second interface
+     * copy → "not a subtype"), sorted by class name for deterministic
      * order regardless of classpath order, and invoke each at
      * {@code anchor}. Called once per stage-list build.
      */
     static void invoke(Anchor anchor, ClassDowngrader downgrader, List<Stage> out) {
         List<TransformContributor> contributors = new ArrayList<TransformContributor>();
-        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        ClassLoader loader = TransformContributor.class.getClassLoader();
         if (loader == null) {
-            loader = TransformContributor.class.getClassLoader();
+            loader = ClassDowngrader.bootstrapClassLoader;
         }
         for (TransformContributor c : ServiceLoader.load(TransformContributor.class, loader)) {
             contributors.add(c);

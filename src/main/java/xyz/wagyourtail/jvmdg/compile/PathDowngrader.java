@@ -120,7 +120,7 @@ public class PathDowngrader {
 
                     URL url = extraClasspath.getResource(s + ".class");
                     if (url == null) return null;
-                    try (InputStream is = Utils.openUncached(url)) {
+                    try (InputStream is = Utils.openUrl(url)) {
                         return Utils.readAllBytes(is);
                     }
                 } catch (IOException e) {

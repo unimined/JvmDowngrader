@@ -194,6 +194,36 @@ public final class IoTests {
         }
     }
 
+    /**
+     * PrintStream(OutputStream, boolean, Charset) as a this-delegating
+     * {@code super()} call behind a JEP 482 pre-super statement: code ahead
+     * of the explicit constructor invocation means ALOAD 0 is no longer the
+     * first real instruction — the shape MC 26.3's
+     * NativeLibrariesBootstrap$CapturingPrintStream uses.
+     */
+    @StubTest(member = @Ref(value = "java/io/PrintStream", member = "<init>",
+        desc = "(Ljava/io/OutputStream;ZLjava/nio/charset/Charset;)V"))
+    public static void printStreamDelegatingCtor(String id) throws Exception {
+        Capturing ps = new Capturing();
+        ps.print("cap");
+        ps.flush();
+        Support.print(id, ps.captured());
+    }
+
+    private static final class Capturing extends java.io.PrintStream {
+        private final java.io.ByteArrayOutputStream cap;
+
+        Capturing() {
+            java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+            super(captured, false, StandardCharsets.UTF_8);
+            cap = captured;
+        }
+
+        String captured() throws java.io.UnsupportedEncodingException {
+            return cap.toString("UTF-8");
+        }
+    }
+
     /** writeBytes shares the java/io write* name deny — in-memory receiver. */
     @StubTest(member = @Ref(value = "java/io/PrintStream", member = "writeBytes",
         desc = "([B)V"))
