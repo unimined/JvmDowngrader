@@ -15,13 +15,17 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.JarURLConnection;
+import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.*;
+import java.nio.file.spi.FileSystemProvider;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -168,7 +172,68 @@ public class Utils {
         if (create && !Files.exists(path)) {
             new ZipOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)).close();
         }
-        return FileSystems.newFileSystem(path, (ClassLoader) null);
+        try {
+            return FileSystems.newFileSystem(path, (ClassLoader) null);
+        } catch (Error e) {
+            if (e instanceof VirtualMachineError || e instanceof ThreadDeath) {
+                throw e;
+            }
+            // installedProviders() ServiceLoader-scans the *application*
+            // classpath: a launcher can ship a FileSystemProvider this JVM
+            // can't even load (e.g. NeoForge's UnionFileSystemProvider on
+            // Java 8), killing the scan before the builtin zipfs is
+            // reached — bypass the scan and open through the JDK's own
+            // zipfs provider directly. A failed scan also wedges
+            // FileSystemProvider.loadingProviders on some JDKs (8), which
+            // turns every later installedProviders() call into a
+            // "Circular loading" Error — clear it so scans can retry once
+            // the offending provider is loadable (post-transform).
+            try {
+                Field f = FileSystemProvider.class.getDeclaredField("loadingProviders");
+                Unsafe u = getUnsafe();
+                u.putBoolean(u.staticFieldBase(f), u.staticFieldOffset(f), false);
+            } catch (Throwable ignored) {
+            }
+            return zipfsProvider().newFileSystem(URI.create("jar:" + path.toUri()),
+                Collections.<String, Object>emptyMap());
+        }
+    }
+
+    private static volatile FileSystemProvider zipfsProvider;
+
+    private static FileSystemProvider zipfsProvider() throws IOException {
+        if (zipfsProvider == null) {
+            synchronized (Utils.class) {
+                if (zipfsProvider == null) {
+                    Throwable last = null;
+                    // the JDK's own zipfs sits at jdk.nio.zipfs on 9+ and
+                    // com.sun.nio.zipfs in the j8 ext jar — resolve by name
+                    // through the system loader (this class's own loader is
+                    // bootstrap in agent mode and can't see ext jars)
+                    for (String cn : new String[]{
+                        "jdk.nio.zipfs.ZipFileSystemProvider",
+                        "com.sun.nio.zipfs.ZipFileSystemProvider"}) {
+                        try {
+                            Class<?> zp = Class.forName(cn, true, ClassLoader.getSystemClassLoader());
+                            Object provider;
+                            try {
+                                provider = zp.getDeclaredConstructor().newInstance();
+                            } catch (Throwable t) {
+                                // package not exported on 9+: bypass ctor
+                                // access — the provider is stateless
+                                provider = getUnsafe().allocateInstance(zp);
+                            }
+                            zipfsProvider = (FileSystemProvider) provider;
+                            return zipfsProvider;
+                        } catch (Throwable t) {
+                            last = t;
+                        }
+                    }
+                    throw new IOException("unable to access the JDK zipfs provider", last);
+                }
+            }
+        }
+        return zipfsProvider;
     }
 
     /**
