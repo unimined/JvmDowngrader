@@ -203,7 +203,7 @@ val genStubIndex = tasks.register<JavaExec>("genStubIndex") {
         layout.buildDirectory.dir("generated/gen-src").get().asFile.absolutePath,
         stubIndexDir.get().file("META-INF/jvmdg/gained").asFile.absolutePath,
         stubIndexDir.get().file("META-INF/jvmdg/gained-calls").asFile.absolutePath,
-        stubIndexDir.get().file("xyz/wagyourtail/jvmdg/stub/reflection.idx").asFile.absolutePath,
+        stubIndexDir.get().file("xyz/wagyourtail/jvmdg/stub/reflection/reflection.idx").asFile.absolutePath,
         stubIndexDir.get().file("META-INF/jvmdg/member-since").asFile.absolutePath,
         // the bundled provider boundaries as j<N> numbers (input class
         // major - 44): fromVersion-1 .. stubToVersion — the extra boundary

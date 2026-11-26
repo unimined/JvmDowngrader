@@ -198,7 +198,7 @@ entry: PathDowngrader / ZipDowngrader / ApiShader / CLI Main / Gradle / javac
                   deferred opens — and flattened into META-INF/jvmdg/
                   retrotypes + META-INF/jvmdg/excludes + META-INF/jvmdg/wraps
                   + META-INF/jvmdg/gained + META-INF/jvmdg/gained-calls
-                  + META-INF/jvmdg/reflection.idx,
+                  + xyz/wagyourtail/jvmdg/stub/reflection/reflection.idx,
                   the RetroTypes runtime tables + the ReflectionTable
                   type-remap rows + the scan path's
                   derived-exclusion copy + @Adapter(impls=…) member→impl
@@ -358,7 +358,7 @@ entry: PathDowngrader / ZipDowngrader / ApiShader / CLI Main / Gradle / javac
                   Class.forName + getMethod runtime: T rows (source →
                   stand-in target, since) + M rows (owner, callsite name +
                   desc, i|s, impl owner/name/desc, since, JDK mods) from the
-                  merged META-INF/jvmdg/reflection.idx resources, applied
+                  merged stub/reflection/reflection.idx resources, applied
                   only inside their (runningJvm, authored] window — inert
                   rows pass through to native lookup (real class/member or
                   honest CNFE/NSME). Descriptor-form array names remap the

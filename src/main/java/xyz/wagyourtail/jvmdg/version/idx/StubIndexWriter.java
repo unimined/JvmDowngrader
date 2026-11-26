@@ -258,7 +258,7 @@ public class StubIndexWriter {
     }
 
     /**
-     * {@code xyz/wagyourtail/jvmdg/stub/reflection.idx} — the type-remap rows the
+     * {@code xyz/wagyourtail/jvmdg/stub/reflection/reflection.idx} — the type-remap rows the
      * ASM-free {@code ReflectionTable} consults at runtime:
      * {@code T<TAB>source<TAB>target<TAB>since}, one row per class-stubbed
      * JDK type. The target is the registered runtime stand-in: the api

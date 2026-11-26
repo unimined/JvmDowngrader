@@ -63,7 +63,7 @@ public final class ReflectionTable {
      * never merge each other's rows the way a fixed {@code META-INF} path
      * would inside one loader.
      */
-    public static final String RESOURCE = "xyz/wagyourtail/jvmdg/stub/reflection.idx";
+    public static final String RESOURCE = "xyz/wagyourtail/jvmdg/stub/reflection/reflection.idx";
 
     private ReflectionTable() {
     }

@@ -478,7 +478,7 @@ public class TestShadeRegistrar {
 
     // --- shadeReflection ---
 
-    private static final String REFL_RES = "xyz/wagyourtail/jvmdg/stub/reflection.idx";
+    private static final String REFL_RES = "xyz/wagyourtail/jvmdg/stub/reflection/reflection.idx";
 
     private static void writeRefl(Path apiRoot, String... rows) throws IOException {
         Path p = apiRoot.resolve(REFL_RES);
