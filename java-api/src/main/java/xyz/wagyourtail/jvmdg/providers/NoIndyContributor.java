@@ -13,7 +13,7 @@ import java.util.Map;
 /**
  * Appends the {@code --noIndy} sweep at {@link Anchor#AFTER_VERSION_CHAIN}
  * — after boundary desugars have run and before shade stages. Inert unless
- * {@code flags.noIndy} is set. The {@code indyDesugars} union is built here
+ * {@code flags.noIndy} is non-{@code NONE}. The {@code indyDesugars} union is built here
  * (stage-list time): off-chain provider init mutates the resolver graph,
  * which is only safe before any class transforms — doing it lazily inside
  * the sweep poisons resolutions for classes the chain hasn't reached yet.
@@ -22,7 +22,8 @@ public class NoIndyContributor implements TransformContributor {
 
     @Override
     public void contribute(Anchor anchor, ClassDowngrader downgrader, List<Stage> out) {
-        if (anchor != Anchor.AFTER_VERSION_CHAIN || downgrader == null || !downgrader.flags.noIndy) {
+        if (anchor != Anchor.AFTER_VERSION_CHAIN || downgrader == null ||
+            downgrader.flags.noIndy == xyz.wagyourtail.jvmdg.config.NoIndyMode.NONE) {
             return;
         }
         List<String> initFailures = new ArrayList<>();

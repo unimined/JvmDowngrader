@@ -1,6 +1,7 @@
 package xyz.wagyourtail.jvmdg.test.integration;
 
 import xyz.wagyourtail.jvmdg.cli.Flags;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 import xyz.wagyourtail.jvmdg.test.JavaRunner;
 
 public record FlagsAndRunner(JavaRunner.JavaVersion targetVersion, Flags flags) {
@@ -8,8 +9,8 @@ public record FlagsAndRunner(JavaRunner.JavaVersion targetVersion, Flags flags) 
     public String readableSlug() {
         StringBuilder sb = new StringBuilder();
         sb.append(flags.classVersion);
-        if (flags.noIndy) {
-            sb.append("-noindy");
+        if (flags.noIndy != NoIndyMode.NONE) {
+            sb.append("-noindy-").append(flags.noIndy.name().toLowerCase());
         }
 
         if (!flags.debugSkipStubs.isEmpty()) {

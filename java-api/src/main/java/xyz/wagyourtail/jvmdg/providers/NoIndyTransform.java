@@ -8,6 +8,7 @@ import org.objectweb.asm.tree.*;
 import xyz.wagyourtail.jvmdg.ClassDowngrader;
 import xyz.wagyourtail.jvmdg.asm.ASMUtils;
 import xyz.wagyourtail.jvmdg.cli.Flags;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 import xyz.wagyourtail.jvmdg.pipeline.ClassTransform;
 import xyz.wagyourtail.jvmdg.pipeline.TransformContext;
 import xyz.wagyourtail.jvmdg.version.DowngradeContext;
@@ -25,11 +26,14 @@ import java.io.IOException;
 import java.util.*;
 
 /**
- * Post-chain sweep for {@code --noIndy}: guarantees output classes contain
- * no {@link InvokeDynamicInsnNode} or {@link ConstantDynamic} regardless of
- * target. Runs at {@code AFTER_VERSION_CHAIN}, so it only sees sites that
- * survived the boundary desugars — i.e. bootstrap APIs that exist natively
- * on the output target.
+ * Post-chain sweep for {@code No-Indy}: under {@link NoIndyMode#ALL} the
+ * output contains no {@link InvokeDynamicInsnNode} or {@link ConstantDynamic}
+ * regardless of target; under {@link NoIndyMode#NEWER} sites whose bootstrap
+ * is JDK-native at the output target ({@link #NATIVE_BSMS}, condy &#8805;55)
+ * survive and everything else desugars. Runs at {@code AFTER_VERSION_CHAIN},
+ * so it only sees sites that survived the boundary desugars — i.e. bootstrap
+ * APIs that exist natively on the output target, jvmdg's own sites, and
+ * third-party bsms nothing claimed.
  * <p>
  * Per indy site, dispatch order is:
  * <ol>
@@ -49,6 +53,45 @@ import java.util.*;
  * condy's once-per-callsite evaluation semantics).
  */
 public class NoIndyTransform implements ClassTransform {
+
+    /**
+     * javac-emitted JDK bootstrap classes and the class-file version their
+     * sites became native at. Under {@link NoIndyMode#NEWER} a surviving
+     * site whose bsm is in this table stays an indy; everything else —
+     * jvmdg's own dispatch/gained/polymorphic sites, third-party bsms —
+     * desugars. Boundary desugars already removed anything the chain could
+     * prove non-native, so this is the residual JDK-vs-custom split.
+     */
+    private static final Map<String, Integer> NATIVE_BSMS;
+    static {
+        Map<String, Integer> m = new HashMap<>();
+        m.put("java/lang/invoke/LambdaMetafactory", 52);
+        m.put("java/lang/invoke/StringConcatFactory", 53);
+        m.put("java/lang/runtime/ObjectMethods", 60);
+        m.put("java/lang/runtime/SwitchBootstraps", 65);
+        NATIVE_BSMS = Collections.unmodifiableMap(m);
+    }
+
+    /**
+     * {@link NoIndyMode#NEWER} keep test: the bsm owner is JDK-native at the
+     * output target and — below class-file 55 — the site carries no
+     * {@code ConstantDynamic} args (the tag can't exist in the output's
+     * constant pool even when the bsm itself would resolve).
+     */
+    private static boolean nativeSite(InvokeDynamicInsnNode indy, int classVersion) {
+        Integer since = NATIVE_BSMS.get(indy.bsm.getOwner());
+        if (since == null || classVersion < since) {
+            return false;
+        }
+        if (classVersion < 55) {
+            for (Object arg : indy.bsmArgs) {
+                if (arg instanceof ConstantDynamic) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     private static final Type CALLSITE = Type.getObjectType("java/lang/invoke/CallSite");
     private static final Type HANDLE = Type.getObjectType("java/lang/invoke/MethodHandle");
@@ -113,6 +156,9 @@ public class NoIndyTransform implements ClassTransform {
                 AbstractInsnNode insn = method.instructions.get(i);
                 if (insn instanceof InvokeDynamicInsnNode) {
                     InvokeDynamicInsnNode indy = (InvokeDynamicInsnNode) insn;
+                    if (flags.noIndy == NoIndyMode.NEWER && nativeSite(indy, flags.classVersion)) {
+                        continue;
+                    }
                     MemberNameAndDesc member = new MemberNameAndDesc(indy.bsm.getName(),
                         Type.getMethodType(indy.bsm.getDesc()));
                     List<MethodRef> handlers = desugars.get(member);
@@ -148,6 +194,9 @@ public class NoIndyTransform implements ClassTransform {
                             node.name, name, indy.desc, false));
                     }
                 } else if (insn instanceof LdcInsnNode && ((LdcInsnNode) insn).cst instanceof ConstantDynamic) {
+                    if (flags.noIndy == NoIndyMode.NEWER && flags.classVersion >= 55) {
+                        continue;
+                    }
                     FieldNode field = condyField((ConstantDynamic) ((LdcInsnNode) insn).cst, node,
                         addToClinit, condyFieldMap, reflectionRefs);
                     method.instructions.set(insn, new FieldInsnNode(Opcodes.GETSTATIC, node.name,

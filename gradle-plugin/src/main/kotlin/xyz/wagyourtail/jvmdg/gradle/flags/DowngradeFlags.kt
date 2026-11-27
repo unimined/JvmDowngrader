@@ -123,13 +123,16 @@ interface DowngradeFlags {
     val downgradeFromMultiReleases: Property<Boolean>
 
     /**
-     * emit no invokedynamic/ConstantDynamic in the output — every bootstrap
-     * site desugars to ordinary invokes/fields at transform time
+     * indy/condy handling mode — "none" keeps all sites, "newer" keeps only
+     * JDK bootstraps native at the target (lambdas ≥8, string concat ≥9,
+     * records ≥16, pattern-switch ≥21, condy ≥11) and desugars jvmdg's own
+     * sites plus third-party bootstraps, "all" strips every site to ordinary
+     * invokes/fields
      * @since 3.1.0
      */
     @get:Input
     @get:Optional
-    val noIndy: Property<Boolean>
+    val noIndy: Property<String>
 
 
     /**

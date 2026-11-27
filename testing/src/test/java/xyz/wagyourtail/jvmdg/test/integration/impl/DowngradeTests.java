@@ -13,6 +13,7 @@ import org.objectweb.asm.tree.ClassNode;
 import xyz.wagyourtail.jvmdg.ClassDowngrader;
 import xyz.wagyourtail.jvmdg.cli.Flags;
 import xyz.wagyourtail.jvmdg.compile.ApiShader;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 import xyz.wagyourtail.jvmdg.compile.ZipDowngrader;
 import xyz.wagyourtail.jvmdg.logging.Logger;
 import xyz.wagyourtail.jvmdg.test.JavaRunner;
@@ -97,12 +98,12 @@ public class DowngradeTests extends BaseIntegrationTests {
             new FlagsAndRunner(JavaRunner.JavaVersion.V11, flags.copy(e -> {
                 e.classVersion = JavaRunner.JavaVersion.V11.toOpcode();
                 e.shadeInlining = true;
-                e.noIndy = true;
+                e.noIndy = NoIndyMode.ALL;
             })),
             new FlagsAndRunner(JavaRunner.JavaVersion.V21, flags.copy(e -> {
                 e.classVersion = JavaRunner.JavaVersion.V21.toOpcode();
                 e.shadeInlining = true;
-                e.noIndy = true;
+                e.noIndy = NoIndyMode.ALL;
             }))
             // gained-supertype member calls are unconditionally indy —
             // the base variants exercise the PIC on every version; V1_8

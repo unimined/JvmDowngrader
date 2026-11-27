@@ -106,6 +106,7 @@ public @interface BoundFlag {
         STUB_POLICY(FlagParser.STUB_POLICY),
         ON_MISSING_API(FlagParser.ON_MISSING_API),
         SHADE_REFLECTION(FlagParser.SHADE_REFLECTION),
+        NO_INDY_MODE(FlagParser.NO_INDY_MODE),
         INTERNAL(null);
 
         final FlagParser instance;

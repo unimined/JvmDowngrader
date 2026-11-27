@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import xyz.wagyourtail.jvmdg.asm.ASMUtils;
 import xyz.wagyourtail.jvmdg.cli.Flags;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -120,7 +121,7 @@ public class TestDowngradedApiName {
         }
 
         Flags flags = baseFlags();
-        flags.noIndy = true;
+        flags.noIndy = NoIndyMode.ALL;
         Set<Path> resolved = ApiShader.resolveDowngradedApi(flags, Collections.singleton(api.toFile()));
         assertEquals(1, resolved.size());
         Path out = resolved.iterator().next();

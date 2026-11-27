@@ -45,7 +45,7 @@ public class GainedRuntimeDesugar {
             "Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;I)" +
             "Ljava/lang/invoke/CallSite;"))
     public static void desugarGained(ModifyContext ctx) {
-        if (!ctx.flags.noIndy) {
+        if (ctx.flags.noIndy == xyz.wagyourtail.jvmdg.config.NoIndyMode.NONE) {
             return;
         }
         MethodNode mnode = ctx.method;

@@ -8,6 +8,7 @@ import xyz.wagyourtail.jvmdg.Constants;
 import xyz.wagyourtail.jvmdg.cli.Flags;
 import xyz.wagyourtail.jvmdg.config.ManifestConfigReader.ConfigException;
 import xyz.wagyourtail.jvmdg.config.ManifestConfigReader.ConfigFile;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 import xyz.wagyourtail.jvmdg.logging.Logger;
 
 import java.io.StringReader;
@@ -391,9 +392,12 @@ public class TestFlagBindings {
     @Test
     public void noIndyParsesAndApplies() throws Exception {
         Flags f = new Flags();
-        assertFalse(f.noIndy, "default");
-        JvmdgConfig.apply(parse("Jvmdg-Config-Version: 1\nNo-Indy: true\n"), f, null);
-        assertTrue(f.noIndy);
+        assertEquals(NoIndyMode.NONE, f.noIndy, "default");
+        JvmdgConfig.apply(parse("Jvmdg-Config-Version: 1\nNo-Indy: all\n"), f, null);
+        assertEquals(NoIndyMode.ALL, f.noIndy);
+        Flags f2 = new Flags();
+        JvmdgConfig.apply(parse("Jvmdg-Config-Version: 1\nNo-Indy: newer\n"), f2, null);
+        assertEquals(NoIndyMode.NEWER, f2.noIndy);
     }
 
     @Test

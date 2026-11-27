@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.*;
 import xyz.wagyourtail.jvmdg.ClassDowngrader;
 import xyz.wagyourtail.jvmdg.asm.ASMUtils;
 import xyz.wagyourtail.jvmdg.cli.Flags;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -61,9 +62,13 @@ public class TestNoIndy {
             "Ljava/lang/invoke/CallSite;", false);
 
     private static Flags flags(int version) {
+        return flags(version, NoIndyMode.ALL);
+    }
+
+    private static Flags flags(int version, NoIndyMode mode) {
         Flags f = new Flags();
         f.classVersion = version;
-        f.noIndy = true;
+        f.noIndy = mode;
         f.quiet = true;
         return f;
     }
@@ -84,9 +89,14 @@ public class TestNoIndy {
     }
 
     private static Map<String, ClassNode> downgrade(int target, ClassNode input) throws Exception {
+        return downgrade(target, input, NoIndyMode.ALL);
+    }
+
+    private static Map<String, ClassNode> downgrade(int target, ClassNode input,
+                                                    NoIndyMode mode) throws Exception {
         Map<String, byte[]> raw = new HashMap<>();
         raw.put(input.name, ASMUtils.classNodeToBytes(input, 0));
-        Flags f = flags(target);
+        Flags f = flags(target, mode);
         try (ClassDowngrader d = ClassDowngrader.downgradeTo(f)) {
             Map<String, byte[]> out = d.downgrade(new AtomicReference<>(), raw.get(input.name), false,
                 name -> raw.get(name.replace(".", "/")));
@@ -630,6 +640,160 @@ public class TestNoIndy {
         assertTrue(callsGained, "gained indy must lower to RetroTypes.gainedCall");
         assertTrue(sawIName && sawMember, "bsmArg constants must ride the emitted sequence");
         assertTrue(sawUnbox, "primitive return must unbox the Object result");
+    }
+
+    private static boolean retainsIndyOrCondy(ClassNode n) {
+        for (MethodNode m : n.methods) {
+            for (AbstractInsnNode i : m.instructions) {
+                if (i instanceof InvokeDynamicInsnNode ||
+                    (i instanceof LdcInsnNode && ((LdcInsnNode) i).cst instanceof ConstantDynamic)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void newerKeepsLambdaIndyAtItsNativeTarget() throws Exception {
+        ClassNode caller = node(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "t/NewerLambda");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/Getter;");
+        m.instructions.add(new InvokeDynamicInsnNode("get", "()Lt/Getter;", METAFACTORY,
+            Type.getType("()Ljava/lang/Object;"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "impl", "()Ljava/lang/Object;", false),
+            Type.getType("()Ljava/lang/Object;")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V1_8, caller, NoIndyMode.NEWER);
+        ClassNode n = out.get("t/NewerLambda");
+        assertTrue(retainsIndyOrCondy(n), "lambda metafactory is native at 8 — NEWER must keep it");
+        assertNull(find(n, "jvmdowngrader$lambda$"), "a kept lambda must not spin an impl method");
+    }
+
+    @Test
+    public void newerKeepsConcatIndyAtItsNativeTarget() throws Exception {
+        ClassNode caller = node(Opcodes.V9, Opcodes.ACC_PUBLIC, "t/NewerConcat");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "cat",
+            "(Ljava/lang/String;)Ljava/lang/String;");
+        m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        m.instructions.add(new InvokeDynamicInsnNode("makeConcat",
+            "(Ljava/lang/String;)Ljava/lang/String;", MAKE_CONCAT));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V9, caller, NoIndyMode.NEWER);
+        assertTrue(retainsIndyOrCondy(out.get("t/NewerConcat")),
+            "string concat is native at 9 — NEWER must keep it");
+    }
+
+    @Test
+    public void newerDesugarsConcatBelowItsBoundary() throws Exception {
+        // an SCF site in an at-target-v52 class is malformed input, but it is
+        // the only shape that reaches the sweep below 53 — crossing chains
+        // desugar concat at their own boundary first
+        ClassNode caller = node(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "t/LowConcat");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "cat",
+            "(Ljava/lang/String;)Ljava/lang/String;");
+        m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        m.instructions.add(new InvokeDynamicInsnNode("makeConcat",
+            "(Ljava/lang/String;)Ljava/lang/String;", MAKE_CONCAT));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V1_8, caller, NoIndyMode.NEWER);
+        assertNoIndyOrCondy(out);
+    }
+
+    @Test
+    public void newerDesugarsUserBsm() throws Exception {
+        ClassNode caller = node(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "t/NewerUser");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "site", "()Ljava/lang/String;");
+        m.instructions.add(new InvokeDynamicInsnNode("site", "()Ljava/lang/String;", USER_BSM));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V1_8, caller, NoIndyMode.NEWER);
+        assertNoIndyOrCondy(out);
+        ClassNode n = out.get("t/NewerUser");
+        assertNotNull(field(n, "jvmdg$indy$"), "unregistered bsm must take the generic lowering");
+    }
+
+    @Test
+    public void newerDesugarsGainedSite() throws Exception {
+        // jvmdg's own sites are never native — NEWER strips them like ALL
+        ClassNode caller = node(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "t/NewerGained");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "idx",
+            "(Ljava/lang/Object;Ljava/lang/Object;)I");
+        m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        m.instructions.add(new InvokeDynamicInsnNode("indexOf",
+            "(Ljava/lang/Object;Ljava/lang/Object;)I", GAINED_BSM,
+            "java/util/List", "indexOf (Ljava/lang/Object;)I", 52));
+        m.instructions.add(new InsnNode(Opcodes.IRETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V1_8, caller, NoIndyMode.NEWER);
+        assertNoIndyOrCondy(out);
+        MethodNode idx = null;
+        for (MethodNode mn : out.get("t/NewerGained").methods) {
+            if (mn.name.equals("idx")) idx = mn;
+        }
+        assertNotNull(idx);
+        boolean callsGained = false;
+        for (AbstractInsnNode i : idx.instructions) {
+            if (i instanceof MethodInsnNode && ((MethodInsnNode) i).name.equals("gainedCall")) {
+                callsGained = true;
+            }
+        }
+        assertTrue(callsGained, "jvmdg sites must desugar under NEWER — they are the custom shapes");
+    }
+
+    @Test
+    public void newerKeepsCondyAt11AndLowersItBelow() throws Exception {
+        ClassNode kept = node(Opcodes.V11, Opcodes.ACC_PUBLIC, "t/CondyKept");
+        MethodNode mk = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "cst", "()Ljava/lang/Object;");
+        mk.instructions.add(new LdcInsnNode(new ConstantDynamic("c", "Ljava/lang/Object;", CONDY_BSM)));
+        mk.instructions.add(new InsnNode(Opcodes.ARETURN));
+        kept.methods.add(mk);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, kept, NoIndyMode.NEWER);
+        assertTrue(retainsIndyOrCondy(out.get("t/CondyKept")),
+            "ldc condy is native at 11 — NEWER must keep it");
+
+        // a condy in a <55 class can't exist in the output constant pool —
+        // NEWER lowers it to the jvmdg$condy$ field like ALL does
+        ClassNode low = node(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "t/CondyLow");
+        MethodNode ml = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "cst", "()Ljava/lang/Object;");
+        ml.instructions.add(new LdcInsnNode(new ConstantDynamic("c", "Ljava/lang/Object;", CONDY_BSM)));
+        ml.instructions.add(new InsnNode(Opcodes.ARETURN));
+        low.methods.add(ml);
+
+        Map<String, ClassNode> out2 = downgrade(Opcodes.V1_8, low, NoIndyMode.NEWER);
+        assertNoIndyOrCondy(out2);
+        assertNotNull(field(out2.get("t/CondyLow"), "jvmdg$condy$"),
+            "condy must lower to a synthetic field below 11");
+    }
+
+    @Test
+    public void newerKeepsRecordBootstrapAt16() throws Exception {
+        Handle objectMethods = new Handle(Opcodes.H_INVOKESTATIC,
+            "java/lang/runtime/ObjectMethods", "bootstrap",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;" +
+                "Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;Ljava/lang/String;" +
+                "[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;", false);
+        ClassNode rec = node(Opcodes.V16, Opcodes.ACC_PUBLIC, "t/NewerRecord");
+        MethodNode m = method(Opcodes.ACC_PUBLIC, "toString", "()Ljava/lang/String;");
+        m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        m.instructions.add(new InvokeDynamicInsnNode("toString",
+            "(Lt/NewerRecord;)Ljava/lang/String;", objectMethods,
+            Type.getType("Lt/NewerRecord;"), ""));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        rec.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V16, rec, NoIndyMode.NEWER);
+        assertTrue(retainsIndyOrCondy(out.get("t/NewerRecord")),
+            "records bootstrap is native at 16 — NEWER must keep it");
     }
 
     @Test

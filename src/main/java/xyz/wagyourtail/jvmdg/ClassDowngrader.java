@@ -263,7 +263,7 @@ public class ClassDowngrader implements Closeable {
             throw new IllegalClassFormatException(name.get() +
                 " (preview-compiled, rerun with --allowPreview)");
         }
-        if (version <= target && !flags.noIndy) {
+        if (version <= target && flags.noIndy == xyz.wagyourtail.jvmdg.config.NoIndyMode.NONE) {
             // already at or below the target version
             return null;
         }

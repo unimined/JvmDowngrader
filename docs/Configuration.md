@@ -76,7 +76,7 @@ separator), `wildcard-map` (comma-separated patterns).
 | `Multi-Release-Inputs` | `--multiReleaseInputs` / `-mri` (const-true) | — | `downgradeFromMultiReleases` | bool |
 | `Multi-Release-Original` | `--multiReleaseOriginal` / `-mro` (const-true) | `jvmdg.multiReleaseOriginal` | `multiReleaseOriginal` | bool |
 | `Multi-Release-Versions` | `--multiRelease` / `-mr` | `jvmdg.multiReleaseVersions` | `multiReleaseVersions` | version-set |
-| `No-Indy` | `--noIndy` (const-true) | `jvmdg.noIndy` | `noIndy` | bool |
+| `No-Indy` | `--noIndy` | `jvmdg.noIndy` | `noIndy` | `none`/`newer`/`all` |
 | `On-Missing-Api` | `--onMissingApi` | `jvmdg.onMissingApi` | `onMissingApi` | `error`/`warn` |
 | `Print-Debug` *(deprecated)* | `debug --print` / `-p` (const-true) | `jvmdg.debug` | — | bool |
 | `Quiet` *(deprecated)* | `--quiet` / `-q` (const-true) | `jvmdg.quiet` | — | bool |

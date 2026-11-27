@@ -86,14 +86,23 @@ All corpus artifacts are source sets in `:testing` (no subprojects):
   `jvmdg$methodtype$*`, `jvmdg$lookup`, `<Owner>$jvmdg$StaticDefaults`,
   `jvmdg$instanceMain` are emitted by `otherTransforms` — unit-tested in
   `TestOtherTransforms` with crafted ASM ClassNodes (no JVMs needed).
-- `--noIndy` (`Flags.noIndy`) appends java-api's `NoIndyContributor` stage
-  `downgrade:noIndy` at `AFTER_VERSION_CHAIN`: union of all providers'
-  `indyDesugars` newest→oldest until each indy is gone (normalizers like
-  j23 `typeSwitch` run ahead of older real desugars), unregistered bsms →
-  generic `jvmdg$indy$` callsite-field lowering (same shape as the j7→6
-  boundary) + deduped `DiagnosticSink` warn, `ldc <ConstantDynamic>` →
-  `jvmdg$condy$N` fields resolved once in `<clinit>`. Output contains zero
-  `InvokeDynamicInsnNode`/`ConstantDynamic`. Unit-tested in `TestNoIndy`.
+- `--noIndy <none|newer|all>` (`Flags.noIndy`, a `NoIndyMode`, default
+  `none`; `jvmdg.noIndy` sysprop / `No-Indy` manifest key / Gradle
+  `noIndy` take the same values) appends java-api's `NoIndyContributor` stage
+  `downgrade:noIndy` at `AFTER_VERSION_CHAIN` when non-`NONE`: union of all
+  providers' `indyDesugars` newest→oldest until each indy is gone
+  (normalizers like j23 `typeSwitch` run ahead of older real desugars),
+  unregistered bsms → generic `jvmdg$indy$` callsite-field lowering (same
+  shape as the j7→6 boundary) + deduped `DiagnosticSink` warn, `ldc
+  <ConstantDynamic>` → `jvmdg$condy$N` fields resolved once in `<clinit>`.
+  `ALL` leaves zero `InvokeDynamicInsnNode`/`ConstantDynamic`; `NEWER`
+  keeps only sites whose bootstrap is a JDK API native at the output
+  target (LambdaMetafactory ≥52, StringConcatFactory ≥53,
+  ObjectMethods ≥60, SwitchBootstraps ≥65, ldc condy ≥55 — jvmdg's own
+  sites and third-party bsms always desugar, since they are never native)
+  for consumers like TeaVM that understand standard javac indys but
+  reject custom shapes; below the threshold a mode degrades to `ALL`.
+  Unit-tested in `TestNoIndy`.
   `TestOtherTransforms` with crafted ASM ClassNodes (no JVMs needed).
 
 ## Architecture map (3.0)

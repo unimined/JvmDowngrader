@@ -149,7 +149,7 @@ abstract class JVMDowngraderExtension @Inject constructor(@get:Internal val proj
         debugSkipStubs.convention(emptySet()).finalizeValueOnRead()
         debugDumpClasses.convention(false).finalizeValueOnRead()
         debugNoSynthetic.convention(false).finalizeValueOnRead()
-        noIndy.convention(false).finalizeValueOnRead()
+        noIndy.convention("none").finalizeValueOnRead()
         allowPreview.convention(false).finalizeValueOnRead()
         shadeInlining.convention(true).finalizeValueOnRead()
         shadeReflection.convention("usedOwners").finalizeValueOnRead()

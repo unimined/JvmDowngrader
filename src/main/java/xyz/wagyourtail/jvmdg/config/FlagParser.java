@@ -121,6 +121,20 @@ public abstract class FlagParser {
         }
     };
 
+    /** {@link NoIndyMode} — {@code none|newer|all} (case-insensitive). */
+    public static final FlagParser NO_INDY_MODE = new FlagParser() {
+        @Override
+        public Object parseScalar(String raw) {
+            String s = raw.trim();
+            for (NoIndyMode m : NoIndyMode.values()) {
+                if (m.name().equalsIgnoreCase(s)) {
+                    return m;
+                }
+            }
+            throw new IllegalArgumentException("expected none|newer|all, got '" + raw + "'");
+        }
+    };
+
     // ---- collection parsers ----
 
     /** Base for {@code Set}-typed fields: elements add into a LinkedHashSet. */

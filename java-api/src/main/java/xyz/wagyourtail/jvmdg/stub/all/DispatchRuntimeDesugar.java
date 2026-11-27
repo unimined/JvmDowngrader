@@ -38,9 +38,9 @@ public class DispatchRuntimeDesugar {
      * frame inside the transformed class where stack-sensitive callers
      * ({@code StackWalker}, exceptions) would see it. Registered
      * indy-site-wide like every desugar but gated on
-     * {@code flags.noIndy}: invokedynamic IS the dispatch — desugaring it
-     * under normal output would erase the receiver-class PIC the whole
-     * design hangs on.
+     * {@code flags.noIndy} being active: invokedynamic IS the dispatch —
+     * desugaring it under normal output would erase the receiver-class
+     * PIC the whole design hangs on.
      */
     @IndyDesugar(ref = @Ref(value = "xyz/wagyourtail/jvmdg/stub/runtime/DispatchRuntime",
         member = "bootstrap",
@@ -48,7 +48,7 @@ public class DispatchRuntimeDesugar {
             "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;" +
             "Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/invoke/CallSite;"))
     public static void desugarDispatch(ModifyContext ctx) {
-        if (!ctx.flags.noIndy) {
+        if (ctx.flags.noIndy == xyz.wagyourtail.jvmdg.config.NoIndyMode.NONE) {
             return;
         }
         MethodNode mnode = ctx.method;

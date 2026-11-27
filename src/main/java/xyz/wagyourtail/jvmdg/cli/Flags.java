@@ -303,17 +303,23 @@ public class Flags {
     public boolean downgradeFromMultiReleases = false;
 
     /**
-     * emit no {@code invokedynamic} / {@code ConstantDynamic} in the output —
-     * every bootstrap site desugars to ordinary invokes/fields at transform
-     * time (string concat, lambdas, condy, records, type-switch). For
-     * runtimes/toolchains where indy linking is unsupported or undesirable.
+     * which {@code invokedynamic} / {@code ConstantDynamic} sites survive the
+     * post-chain sweep — see {@link xyz.wagyourtail.jvmdg.config.NoIndyMode}.
+     * {@code NEWER} keeps only sites whose bootstrap is a JDK API native at
+     * the output target (lambdas &#8805;8, string concat &#8805;9, records
+     * &#8805;16, pattern-switch &#8805;21, condy &#8805;11) and desugars the
+     * rest — jvmdg's own sites and third-party bootstraps — for consumers
+     * that understand standard javac indys but reject custom shapes.
+     * {@code ALL} desugars every site to ordinary invokes/fields.
      *
      * @since 3.1.0
      */
-    @BoundFlag(key = "No-Indy", cli = "--noIndy", cliConst = "true",
+    @BoundFlag(key = "No-Indy", cli = "--noIndy", argNames = {"none|newer|all"},
         sysprop = Constants.NO_INDY, gradle = "noIndy",
-        doc = "Emit no invokedynamic/ConstantDynamic in the output")
-    public boolean noIndy = false;
+        form = BoundFlag.Parser.NO_INDY_MODE,
+        doc = "Indy/condy handling mode: none keeps all sites, newer keeps only JDK bootstraps " +
+            "native at the target (lambdas, string concat, condy, ...), all strips all sites")
+    public xyz.wagyourtail.jvmdg.config.NoIndyMode noIndy = xyz.wagyourtail.jvmdg.config.NoIndyMode.NONE;
 
     /**
      * accept preview-compiled input class files (javac {@code --enable-preview}

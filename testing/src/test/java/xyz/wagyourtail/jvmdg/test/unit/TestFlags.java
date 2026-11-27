@@ -6,6 +6,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import xyz.wagyourtail.jvmdg.Constants;
 import xyz.wagyourtail.jvmdg.cli.Flags;
+import xyz.wagyourtail.jvmdg.config.NoIndyMode;
 import xyz.wagyourtail.jvmdg.logging.Logger;
 import xyz.wagyourtail.jvmdg.version.map.FullyQualifiedMemberNameAndDesc;
 
@@ -30,7 +31,7 @@ public class TestFlags {
         Constants.DEBUG_NO_SYNTHETIC, Constants.MULTI_RELEASE_ORIGINAL,
         Constants.MULTI_RELEASE_VERSIONS, Constants.DEBUG_SKIP_STUBS,
         Constants.DEBUG_SKIP_JEPS, Constants.DEBUG_SKIP_STUB,
-        Constants.IGNORE_WARNINGS, Constants.JAVA_API
+        Constants.IGNORE_WARNINGS, Constants.JAVA_API, Constants.NO_INDY
     );
 
     @AfterEach
@@ -175,7 +176,6 @@ public class TestFlags {
             {Constants.DEBUG_DUMP_CLASSES, "debugDumpClasses"},
             {Constants.DEBUG_NO_SYNTHETIC, "debugNoSynthetic"},
             {Constants.MULTI_RELEASE_ORIGINAL, "multiReleaseOriginal"},
-            {Constants.NO_INDY, "noIndy"},
         };
         for (String[] c : cases) {
             String prop = c[0];
@@ -200,11 +200,21 @@ public class TestFlags {
                 return f.debugNoSynthetic;
             case "multiReleaseOriginal":
                 return f.multiReleaseOriginal;
-            case "noIndy":
-                return f.noIndy;
             default:
                 throw new IllegalArgumentException(field);
         }
+    }
+
+    @Test
+    public void noIndyModeHonorsProperty() {
+        withProp(Constants.NO_INDY, null, f -> assertEquals(NoIndyMode.NONE, f.noIndy));
+        withProp(Constants.NO_INDY, "all", f -> assertEquals(NoIndyMode.ALL, f.noIndy));
+        withProp(Constants.NO_INDY, "newer", f -> assertEquals(NoIndyMode.NEWER, f.noIndy));
+        withProp(Constants.NO_INDY, "none", f -> assertEquals(NoIndyMode.NONE, f.noIndy));
+        withProp(Constants.NO_INDY, "NEWER", f -> assertEquals(NoIndyMode.NEWER, f.noIndy));
+        // the old boolean surface is gone — bad values must not silently pass
+        assertThrows(IllegalArgumentException.class, () ->
+            withProp(Constants.NO_INDY, "true", f -> {}));
     }
 
     @Test
@@ -266,7 +276,7 @@ public class TestFlags {
         f.multiReleaseOriginal = true;
         f.multiReleaseVersions.add(55);
         f.downgradeFromMultiReleases = true;
-        f.noIndy = true;
+        f.noIndy = NoIndyMode.ALL;
 
         Flags c = f.copy();
         assertEquals(f, c);
