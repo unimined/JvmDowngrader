@@ -2,6 +2,7 @@ package xyz.wagyourtail.jvmdg.compile.shade;
 
 import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -9,6 +10,7 @@ import org.objectweb.asm.tree.MethodNode;
 import xyz.wagyourtail.jvmdg.config.ShadeReflection;
 import xyz.wagyourtail.jvmdg.pipeline.ClassTransform;
 import xyz.wagyourtail.jvmdg.pipeline.TransformContext;
+import xyz.wagyourtail.jvmdg.util.Utils;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -40,8 +42,18 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
 
     private final ShadeContext context;
 
-    /** position → dotted source name → dotted shaded target name */
-    private final Map<Integer, Map<String, String>> foldMaps = new HashMap<Integer, Map<String, String>>();
+    private static final class Fold {
+        final String target;
+        final int since;
+
+        Fold(String target, int since) {
+            this.target = target;
+            this.since = since;
+        }
+    }
+
+    /** position → dotted source name → fold target/version metadata */
+    private final Map<Integer, Map<String, Fold>> foldMaps = new HashMap<Integer, Map<String, Fold>>();
 
     public ShadeReflectionFoldTransform(ShadeContext context) {
         this.context = context;
@@ -53,7 +65,8 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
             return node;
         }
         int position = context.positionOf(node, ctx.flags);
-        Map<String, String> fold = foldMap(position);
+        int authoredVersion = authoredVersion(node);
+        Map<String, Fold> fold = foldMap(position);
         if (fold.isEmpty()) {
             return node;
         }
@@ -66,9 +79,10 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
                 if (!(ldc.cst instanceof String)) {
                     continue;
                 }
-                String folded = fold.get(ldc.cst);
-                if (folded != null && isNearestNameSource(ldc)) {
-                    ldc.cst = folded;
+                Fold folded = fold.get(ldc.cst);
+                if (folded != null && applies(folded.since, authoredVersion, ctx.flags.classVersion)
+                    && isNearestNameSource(ldc)) {
+                    ldc.cst = folded.target;
                 }
             }
         }
@@ -99,8 +113,8 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
         return false;
     }
 
-    private Map<String, String> foldMap(int position) {
-        Map<String, String> cached = foldMaps.get(position);
+    private Map<String, Fold> foldMap(int position) {
+        Map<String, Fold> cached = foldMaps.get(position);
         if (cached == null) {
             cached = buildFoldMap(position);
             foldMaps.put(position, cached);
@@ -113,19 +127,19 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
      * whose impl isn't in the slot's remap (pruned or never rooted) simply
      * have no fold entry — their literals fall back to the table/native.
      */
-    private Map<String, String> buildFoldMap(int position) {
+    private Map<String, Fold> buildFoldMap(int position) {
         SimpleRemapper remapper = context.remappers.get(position);
         if (remapper == null) {
-            return new HashMap<String, String>();
+            return new HashMap<String, Fold>();
         }
-        Map<String, String> out = new HashMap<String, String>();
+        Map<String, Fold> out = new HashMap<String, Fold>();
         try {
             for (ShadeClosureBarrier.ReflRow row : ShadeClosureBarrier.loadReflRows(context.apiRoots)) {
                 if (row.owner.equals(row.matchName) && row.impls.size() == 1) {
                     // T row: source type → its stub target
                     String target = remapper.map(row.impls.get(0).getOwner().getInternalName());
                     if (target != null) {
-                        out.put(row.owner.replace('/', '.'), target.replace('/', '.'));
+                        out.put(row.owner.replace('/', '.'), new Fold(target.replace('/', '.'), row.since));
                     }
                 }
             }
@@ -134,6 +148,36 @@ public class ShadeReflectionFoldTransform implements ClassTransform {
             // back to runtime lookup exactly like a row miss
         }
         return out;
+    }
+
+
+    /** row active when missing on the output runtime but present at the callsite's authored version */
+    private static boolean applies(int since, int authoredVersion, int targetVersion) {
+        return since > targetVersion && since <= authoredVersion;
+    }
+
+    /**
+     * The calling class's authored class-file major: the provenance stamp for
+     * classes that flowed through the version chain, otherwise the node's
+     * current version. The suffix match accepts both unprefixed and
+     * shade-prefixed annotation descriptors.
+     */
+    private static int authoredVersion(ClassNode node) {
+        if (node.visibleAnnotations != null) {
+            for (AnnotationNode annotation : node.visibleAnnotations) {
+                if (!annotation.desc.endsWith("xyz/wagyourtail/jvmdg/stub/all/JvmDowngraded;")
+                    || annotation.values == null) {
+                    continue;
+                }
+                for (int i = 0; i + 1 < annotation.values.size(); i += 2) {
+                    if ("from".equals(annotation.values.get(i))
+                        && annotation.values.get(i + 1) instanceof Integer) {
+                        return (Integer) annotation.values.get(i + 1);
+                    }
+                }
+            }
+        }
+        return Utils.majorClassVersion(node.version);
     }
 
     @Override

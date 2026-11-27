@@ -584,6 +584,11 @@ public abstract class VersionProvider implements TypeRemap {
             structuralRemap.analysis(owner.name, method);
         java.util.Map<AbstractInsnNode, org.objectweb.asm.tree.InsnList> classCallRewrites =
             structuralRemap.remapClassCalls(methodAnalysis, this.inputVersion);
+        if (methodAnalyses != null) {
+            // the memoized frames describe pre-mutation bytecode; the rewrite
+            // loop below must not let a later same-stage consumer reuse them
+            methodAnalyses.invalidate(method);
+        }
         for (int i = 0; i < method.instructions.size(); i++) {
             AbstractInsnNode insn = method.instructions.get(i);
             org.objectweb.asm.tree.InsnList routed = classCallRewrites.remove(insn);

@@ -300,7 +300,9 @@ tasks.javadoc {
 
 val shadowJar = tasks.register<ShadowJar>("shadowJar") {
     dependsOn(tasks.jar.get().taskDependencies)
+    dependsOn(":selfDowngradeShared")
     from(*((fromVersion..toVersion).map { sourceSets["java${it.ordinal + 1}"].output } + sourceSets.main.get().output).toTypedArray())
+    from(zipTree(rootProject.layout.buildDirectory.file("selfhost/shared-downgraded-8.jar")))
     from(genStubIndex)
 
     archiveClassifier.set("all")

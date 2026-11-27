@@ -357,9 +357,12 @@ public class TestShadeRegistrar {
         assertNotNull(f.registrar.context().emitted.get(PREFIX + "api/RetroTypes.class"));
         // class-level @RequiresResource pulled both runtime tables
         assertArrayEquals("retro\tmembers".getBytes("UTF-8"),
-            ctx.resources().get("META-INF/jvmdg/retrotypes"));
+            ctx.resources().get(PREFIX + "xyz/wagyourtail/jvmdg/stub/runtime/retrotypes"));
         assertArrayEquals("retro\tstub\tmember=impl".getBytes("UTF-8"),
-            ctx.resources().get("META-INF/jvmdg/wraps"));
+            ctx.resources().get(PREFIX + "xyz/wagyourtail/jvmdg/stub/runtime/wraps"));
+        assertNull(ctx.resources().get("META-INF/jvmdg/retrotypes"),
+            "shaded RetroTypes tables must not collide in the global META-INF namespace");
+        assertNull(ctx.resources().get("META-INF/jvmdg/wraps"));
     }
 
     @Test
@@ -448,8 +451,9 @@ public class TestShadeRegistrar {
         assertEquals(1, emitted.methods.size(), "unreferenced stub members prune");
         assertEquals("close", emitted.methods.get(0).name);
 
-        byte[] shipped = ctx.resources().get("META-INF/jvmdg/gained-calls");
-        assertNotNull(shipped, "gained-calls table must ride the closure");
+        byte[] shipped = ctx.resources().get(PREFIX + "xyz/wagyourtail/jvmdg/stub/runtime/gained-calls");
+        assertNotNull(shipped, "gained-calls table must ride the closure beside the prefixed runtime");
+        assertNull(ctx.resources().get("META-INF/jvmdg/gained-calls"));
         String out = new String(shipped, "UTF-8");
         assertTrue(out.contains(">" + PREFIX + "api/J_U_C_ExecutorService.close("),
             "stub site owner carries the prefix: " + out);
@@ -609,9 +613,9 @@ public class TestShadeRegistrar {
 
     // --- reflection const-fold ---
 
-    /** T row: java/io/UncheckedIOException → api/J_I_UncheckedIOException */
+    /** T row: java/lang/invoke/VarHandle → api/J_L_I_VarHandle */
     private static final String T_ROW =
-        "T\tjava/io/UncheckedIOException\tapi/J_I_UncheckedIOException\t52";
+        "T\tjava/lang/invoke/VarHandle\tapi/J_L_I_VarHandle\t53";
 
     private static ClassNode forNameCaller(String literal) {
         ClassNode node = apiClass("in/A", Opcodes.V1_8);
@@ -619,7 +623,7 @@ public class TestShadeRegistrar {
             "call", "()V", null, null);
         // a real owner ref (checkcast) so usedOwners roots the T row
         call.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
-        call.instructions.add(new TypeInsnNode(Opcodes.CHECKCAST, "java/io/UncheckedIOException"));
+        call.instructions.add(new TypeInsnNode(Opcodes.CHECKCAST, "java/lang/invoke/VarHandle"));
         call.instructions.add(new InsnNode(Opcodes.POP));
         call.instructions.add(new LdcInsnNode(literal));
         call.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
@@ -639,19 +643,44 @@ public class TestShadeRegistrar {
         return null;
     }
 
+    private static void stampAuthoredAt(ClassNode node, int version) {
+        AnnotationNode provenance = new AnnotationNode(
+            "Lxyz/wagyourtail/jvmdg/stub/all/JvmDowngraded;");
+        provenance.values = Arrays.asList("from", version, "to", Opcodes.V1_8);
+        node.visibleAnnotations = new ArrayList<AnnotationNode>();
+        node.visibleAnnotations.add(provenance);
+    }
+
     @Test
     public void forNameLiteralFoldsToShadedTarget(@TempDir Path apiRoot) throws Exception {
         writeRefl(apiRoot, T_ROW);
         Fixture f = new Fixture();
         f.apiRoots.add(apiRoot);
-        f.apiClasses.add(Type.getObjectType("api/J_I_UncheckedIOException"));
-        f.addApi(apiClass("api/J_I_UncheckedIOException", Opcodes.V1_8));
+        f.apiClasses.add(Type.getObjectType("api/J_L_I_VarHandle"));
+        f.addApi(apiClass("api/J_L_I_VarHandle", Opcodes.V1_8));
+
+        ClassNode caller = forNameCaller("java.lang.invoke.VarHandle");
+        stampAuthoredAt(caller, Opcodes.V9);
+        List<ClassNode> out = new TransformPipeline().addStages(f.registrar.stages())
+            .run(Collections.singletonList(caller), f.ctx());
+
+        assertEquals(PREFIX.replace('/', '.') + "api.J_L_I_VarHandle",
+            ldcOf(out.get(0)), "forName arg folds to the prefixed target name");
+    }
+
+    @Test
+    public void forNameLiteralNewerThanAuthoredVersionDoesNotFold(@TempDir Path apiRoot) throws Exception {
+        writeRefl(apiRoot, T_ROW);
+        Fixture f = new Fixture();
+        f.apiRoots.add(apiRoot);
+        f.apiClasses.add(Type.getObjectType("api/J_L_I_VarHandle"));
+        f.addApi(apiClass("api/J_L_I_VarHandle", Opcodes.V1_8));
 
         List<ClassNode> out = new TransformPipeline().addStages(f.registrar.stages())
-            .run(Collections.singletonList(forNameCaller("java.io.UncheckedIOException")), f.ctx());
+            .run(Collections.singletonList(forNameCaller("java.lang.invoke.VarHandle")), f.ctx());
 
-        assertEquals(PREFIX.replace('/', '.') + "api.J_I_UncheckedIOException",
-            ldcOf(out.get(0)), "forName arg folds to the prefixed target name");
+        assertEquals("java.lang.invoke.VarHandle", ldcOf(out.get(0)),
+            "a java 8 caller keeps the native miss/fallback path for a java 9 type");
     }
 
     @Test
@@ -659,19 +688,19 @@ public class TestShadeRegistrar {
         writeRefl(apiRoot, T_ROW);
         Fixture f = new Fixture();
         f.apiRoots.add(apiRoot);
-        f.apiClasses.add(Type.getObjectType("api/J_I_UncheckedIOException"));
-        f.addApi(apiClass("api/J_I_UncheckedIOException", Opcodes.V1_8));
+        f.apiClasses.add(Type.getObjectType("api/J_L_I_VarHandle"));
+        f.addApi(apiClass("api/J_L_I_VarHandle", Opcodes.V1_8));
 
         // same literal but the consuming call is println, not forName
         ClassNode caller = apiClass("in/A", Opcodes.V1_8);
         MethodNode call = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
             "call", "()V", null, null);
         call.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
-        call.instructions.add(new TypeInsnNode(Opcodes.CHECKCAST, "java/io/UncheckedIOException"));
+        call.instructions.add(new TypeInsnNode(Opcodes.CHECKCAST, "java/lang/invoke/VarHandle"));
         call.instructions.add(new InsnNode(Opcodes.POP));
         call.instructions.add(new FieldInsnNode(Opcodes.GETSTATIC,
             "java/lang/System", "out", "Ljava/io/PrintStream;"));
-        call.instructions.add(new LdcInsnNode("java.io.UncheckedIOException"));
+        call.instructions.add(new LdcInsnNode("java.lang.invoke.VarHandle"));
         call.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL,
             "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false));
         call.instructions.add(new InsnNode(Opcodes.RETURN));
@@ -679,7 +708,7 @@ public class TestShadeRegistrar {
 
         List<ClassNode> out = new TransformPipeline().addStages(f.registrar.stages())
             .run(Collections.singletonList(caller), f.ctx());
-        assertEquals("java.io.UncheckedIOException", ldcOf(out.get(0)),
+        assertEquals("java.lang.invoke.VarHandle", ldcOf(out.get(0)),
             "a literal not feeding forName stays literal");
     }
 
@@ -688,8 +717,8 @@ public class TestShadeRegistrar {
         writeRefl(apiRoot, T_ROW);
         Fixture f = new Fixture();
         f.apiRoots.add(apiRoot);
-        f.apiClasses.add(Type.getObjectType("api/J_I_UncheckedIOException"));
-        f.addApi(apiClass("api/J_I_UncheckedIOException", Opcodes.V1_8));
+        f.apiClasses.add(Type.getObjectType("api/J_L_I_VarHandle"));
+        f.addApi(apiClass("api/J_L_I_VarHandle", Opcodes.V1_8));
         // no owner ref at all → the T row's impl isn't rooted → nothing to fold to
         List<ClassNode> out = new TransformPipeline().addStages(f.registrar.stages())
             .run(Collections.singletonList(

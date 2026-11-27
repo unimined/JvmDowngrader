@@ -625,12 +625,24 @@ public class TestStubIndex {
             m.instructions.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKEVIRTUAL,
                 "java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", false));
             m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP));
+            // this receiver is not a routable class literal, so the query
+            // remains behind after earlier gained rewrites grow the method
+            m.instructions.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKEVIRTUAL,
+                "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));
+            m.instructions.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKEVIRTUAL,
+                "java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", false));
+            m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP));
             m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.RETURN));
             m.maxLocals = 1;
             m.maxStack = 4;
             owner.methods = new ArrayList<>();
             owner.methods.add(m);
 
+            xyz.wagyourtail.jvmdg.pipeline.TransformContext analysisCtx =
+                new xyz.wagyourtail.jvmdg.pipeline.TransformContext(null, d.flags, d.logger);
+            vp.methodAnalyses = xyz.wagyourtail.jvmdg.version.map.MethodAnalyses.store(analysisCtx);
             vp.stubMethod(m, owner, new HashSet<ClassNode>(), false,
                 t -> Collections.emptySet(), t -> Collections.emptyList(),
                 n -> null, new LinkedHashSet<>());
@@ -680,6 +692,11 @@ public class TestStubIndex {
                 }
             }
             assertTrue(nativeLeft, "a non-gained interface's call must stay native");
+
+            // a second same-stage analysis must recompute after the first mutation window
+            vp.stubMethod(m, owner, new HashSet<ClassNode>(), false,
+                t -> Collections.emptySet(), t -> Collections.emptyList(),
+                n -> null, new LinkedHashSet<>());
         }
     }
 

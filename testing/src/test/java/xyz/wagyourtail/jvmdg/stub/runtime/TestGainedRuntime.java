@@ -154,6 +154,47 @@ public class TestGainedRuntime {
         assertEquals(cmp.compare("a", "b"), cs.getTarget().invoke(cmp, "a", "b"));
     }
 
+    public interface DirectI {
+        int size();
+
+        int fail();
+    }
+
+    public static class DirectImpl implements DirectI {
+        static final IllegalArgumentException FAILURE = new IllegalArgumentException("member failure");
+
+        @Override
+        public int size() {
+            return 7;
+        }
+
+        @Override
+        public int fail() {
+            throw FAILURE;
+        }
+    }
+
+    @Test
+    public void directTailKeepsNativeInterfaceFastPath() throws Throwable {
+        assertEquals(7, (int) RetroTypes.gainedCall(
+            "xyz/wagyourtail/jvmdg/stub/runtime/TestGainedRuntime$DirectI", "size ()I",
+            new DirectImpl(), new Object[0], 61, TestGainedRuntime.class));
+    }
+
+    @Test
+    public void directTailPropagatesMemberExceptions() {
+        try {
+            RetroTypes.gainedCall(
+                "xyz/wagyourtail/jvmdg/stub/runtime/TestGainedRuntime$DirectI", "fail ()I",
+                new DirectImpl(), new Object[0], 61, TestGainedRuntime.class);
+            org.junit.jupiter.api.Assertions.fail("member failure must propagate");
+        } catch (IllegalArgumentException e) {
+            org.junit.jupiter.api.Assertions.assertSame(DirectImpl.FAILURE, e);
+        } catch (Throwable t) {
+            org.junit.jupiter.api.Assertions.fail("unexpected throwable", t);
+        }
+    }
+
     @Test
     public void picCachesPerClass() throws Throwable {
         CallSite cs = site(I, "op (I)I", "(Ljava/lang/Object;I)I");

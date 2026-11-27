@@ -8,6 +8,7 @@ import xyz.wagyourtail.jvmdg.version.JEP;
 import xyz.wagyourtail.jvmdg.version.ModifyContext;
 import xyz.wagyourtail.jvmdg.version.Ref;
 import xyz.wagyourtail.jvmdg.version.Stub;
+import xyz.wagyourtail.jvmdg.version.indy.IndyShapes;
 
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
@@ -292,7 +293,8 @@ public class J_L_I_LambdaMetafactory {
             args[0] = Type.getObjectType(invokedMethod.getOwner());
             System.arraycopy(virtArgs, 0, args, 1, virtArgs.length);
         }
-        Type ret = Type.getReturnType(invokedMethod.getDesc());
+        Type ret = invokedMethod.getTag() == Opcodes.H_NEWINVOKESPECIAL ?
+            Type.getObjectType(invokedMethod.getOwner()) : Type.getReturnType(invokedMethod.getDesc());
 
         int n = 0;
         // load fields back into stack
@@ -320,6 +322,17 @@ public class J_L_I_LambdaMetafactory {
                 opcode = Opcodes.INVOKESTATIC;
                 break;
             case Opcodes.H_INVOKESPECIAL:
+                // JDK-8268192: a REF_invokeSpecial handle naming the capturing
+                // class is how pre-nest classfiles represent private instance
+                // members. The generated sibling cannot invokespecial an
+                // interface method it does not directly inherit; use the same
+                // virtual/interface dispatch OpenJDK's lambda spinner selects.
+                if (invokedMethod.getOwner().equals(parentName) && !invokedMethod.getName().equals("<init>")) {
+                    opcode = invokedMethod.isInterface() ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL;
+                } else {
+                    opcode = Opcodes.INVOKESPECIAL;
+                }
+                break;
             case Opcodes.H_NEWINVOKESPECIAL:
                 opcode = Opcodes.INVOKESPECIAL;
                 break;
@@ -332,7 +345,19 @@ public class J_L_I_LambdaMetafactory {
         // invoke original synthetic created for lambda
         mv.visitMethodInsn(opcode, invokedMethod.getOwner(), invokedMethod.getName(), invokedMethod.getDesc(), invokedMethod.isInterface());
         Type rtype = invokedType.getReturnType();
-        doCast(mv, rtype, ret);
+        if (rtype.getSort() == Type.VOID) {
+            // void SAMs may be implemented by value-returning method refs;
+            // method-handle adaptation discards the produced value
+            if (ret.getSort() != Type.VOID) {
+                mv.visitInsn(ret.getSize() == 2 ? Opcodes.POP2 : Opcodes.POP);
+            }
+        } else {
+            if (ret.getSort() == Type.VOID) {
+                throw new IllegalArgumentException("void implementation cannot satisfy " + rtype.getClassName() +
+                    " lambda return");
+            }
+            doCast(mv, rtype, ret);
+        }
         mv.visitInsn(rtype.getOpcode(Opcodes.IRETURN));
         mv.visitMaxs(0, 0);
         mv.visitEnd();
@@ -391,12 +416,14 @@ public class J_L_I_LambdaMetafactory {
                                                              String ifName, Type samMethodType, Handle invokedMethod, Type invokedType) {
         // private static final MethodType instantiatedMethodType — the JDK
         // stores the instantiated signature so $deserializeLambda$ can
-        // validate it; init via a CONSTANT_MethodType ldc (legal >= 51)
+        // validate it; construct it rather than relying on a CONSTANT_MethodType
+        // ldc, which some constrained bytecode consumers do not parse
         cn.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
             "instantiatedMethodType", "Ljava/lang/invoke/MethodType;", null, null).visitEnd();
         MethodVisitor mv = cn.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
         mv.visitCode();
-        mv.visitLdcInsn(Type.getMethodType(unstubDesc(ctx, invokedType)));
+        IndyShapes.methodDescToMethodType(Type.getMethodType(unstubDesc(ctx, invokedType)),
+            Type.getObjectType("java/lang/invoke/MethodType")).accept(mv);
         mv.visitFieldInsn(Opcodes.PUTSTATIC, cn.name, "instantiatedMethodType", "Ljava/lang/invoke/MethodType;");
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(0, 0);
@@ -609,68 +636,182 @@ public class J_L_I_LambdaMetafactory {
         if (expected.equals(actual)) {
             return;
         }
-        // is primitive
-        if (expected.getSort() < 9) {
-            if (actual.getSort() == Type.OBJECT) {
-                switch (expected.getSort()) {
-                    case Type.BOOLEAN:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
-                        break;
-                    case Type.BYTE:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "byteValue", "()B", false);
-                        break;
-                    case Type.CHAR:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Character", "charValue", "()C", false);
-                        break;
-                    case Type.SHORT:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "shortValue", "()S", false);
-                        break;
-                    case Type.INT:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "intValue", "()I", false);
-                        break;
-                    case Type.LONG:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "longValue", "()J", false);
-                        break;
-                    case Type.FLOAT:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "floatValue", "()F", false);
-                        break;
-                    case Type.DOUBLE:
-                        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "doubleValue", "()D", false);
-                        break;
-                }
+        if (isPrimitive(expected)) {
+            if (isPrimitive(actual)) {
+                primitiveWidening(mv, expected, actual);
+            } else {
+                unboxForLambda(mv, expected, actual);
             }
         } else {
-            // is object
-            if (actual.getSort() < 9) {
-                switch (expected.getInternalName()) {
-                    case "java/lang/Boolean":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", false);
-                        break;
-                    case "java/lang/Byte":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Byte", "valueOf", "(B)Ljava/lang/Byte;", false);
-                        break;
-                    case "java/lang/Character":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Character", "valueOf", "(C)Ljava/lang/Character;", false);
-                        break;
-                    case "java/lang/Short":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Short", "valueOf", "(S)Ljava/lang/Short;", false);
-                        break;
-                    case "java/lang/Integer":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", false);
-                        break;
-                    case "java/lang/Long":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;", false);
-                        break;
-                    case "java/lang/Float":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Float", "valueOf", "(F)Ljava/lang/Float;", false);
-                        break;
-                    case "java/lang/Double":
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false);
-                        break;
-                }
+            if (isPrimitive(actual)) {
+                boxForLambda(mv, expected, actual);
             } else {
                 mv.visitTypeInsn(Opcodes.CHECKCAST, expected.getInternalName());
             }
+        }
+    }
+
+    private static boolean isPrimitive(Type type) {
+        return type.getSort() >= Type.BOOLEAN && type.getSort() < Type.ARRAY;
+    }
+
+    /** Emits the reference-to-primitive part of a lambda metafactory adaptation. */
+    private static void unboxForLambda(MethodVisitor mv, Type expected, Type actual) {
+        Type actualPrimitive = primitiveForWrapper(actual);
+        if (actualPrimitive != null) {
+            if (!isWideningPrimitive(expected.getSort(), actualPrimitive.getSort())) {
+                throw new IllegalArgumentException("unsupported lambda unboxing adaptation: " +
+                    actual.getClassName() + " -> " + expected.getClassName());
+            }
+            if (actualPrimitive.equals(Type.CHAR_TYPE) || actualPrimitive.equals(Type.BOOLEAN_TYPE)) {
+                String owner = actual.getInternalName();
+                String method = actualPrimitive.equals(Type.CHAR_TYPE) ? "charValue" : "booleanValue";
+                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, method, "()" + actualPrimitive.getDescriptor(), false);
+                primitiveWidening(mv, expected, actualPrimitive);
+            } else {
+                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", numericValueMethod(expected),
+                    "()" + expected.getDescriptor(), false);
+            }
+            return;
+        }
+
+        // OpenJDK's TypeConvertingMethodAdapter uses the base wrapper for a
+        // non-wrapper static type: Character/Boolean exactly, Number for all
+        // numeric primitives. The checkcast is required both for verification
+        // and for the specified invocation-time ClassCastException.
+        String owner;
+        if (expected.equals(Type.CHAR_TYPE)) {
+            owner = "java/lang/Character";
+        } else if (expected.equals(Type.BOOLEAN_TYPE)) {
+            owner = "java/lang/Boolean";
+        } else {
+            owner = "java/lang/Number";
+        }
+        mv.visitTypeInsn(Opcodes.CHECKCAST, owner);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, numericOrSpecialValueMethod(expected),
+            "()" + expected.getDescriptor(), false);
+    }
+
+    /** Emits the primitive-to-reference part of a lambda metafactory adaptation. */
+    private static void boxForLambda(MethodVisitor mv, Type expected, Type actual) {
+        Type expectedPrimitive = primitiveForWrapper(expected);
+        Type boxPrimitive = actual;
+        if (expectedPrimitive != null) {
+            // When the target is itself a wrapper, OpenJDK widens to that
+            // wrapper's primitive before boxing. Invalid narrowings are
+            // rejected rather than silently emitting a malformed adapter.
+            primitiveWidening(mv, expectedPrimitive, actual);
+            boxPrimitive = expectedPrimitive;
+        }
+        Type wrapper = boxType(boxPrimitive);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, wrapper.getInternalName(), "valueOf",
+            "(" + boxPrimitive.getDescriptor() + ")" + wrapper.getDescriptor(), false);
+        if (expectedPrimitive == null) {
+            mv.visitTypeInsn(Opcodes.CHECKCAST, expected.getInternalName());
+        }
+    }
+
+    private static String numericValueMethod(Type primitive) {
+        switch (primitive.getSort()) {
+            case Type.BYTE: return "byteValue";
+            case Type.SHORT: return "shortValue";
+            case Type.INT: return "intValue";
+            case Type.LONG: return "longValue";
+            case Type.FLOAT: return "floatValue";
+            case Type.DOUBLE: return "doubleValue";
+            default: break;
+        }
+        throw new IllegalArgumentException("not a numeric primitive: " + primitive.getClassName());
+    }
+
+    private static String numericOrSpecialValueMethod(Type primitive) {
+        if (primitive.equals(Type.BOOLEAN_TYPE)) {
+            return "booleanValue";
+        }
+        if (primitive.equals(Type.CHAR_TYPE)) {
+            return "charValue";
+        }
+        return numericValueMethod(primitive);
+    }
+
+    private static Type primitiveForWrapper(Type wrapper) {
+        if (wrapper.getSort() != Type.OBJECT) {
+            return null;
+        }
+        switch (wrapper.getInternalName()) {
+            case "java/lang/Boolean": return Type.BOOLEAN_TYPE;
+            case "java/lang/Byte": return Type.BYTE_TYPE;
+            case "java/lang/Character": return Type.CHAR_TYPE;
+            case "java/lang/Short": return Type.SHORT_TYPE;
+            case "java/lang/Integer": return Type.INT_TYPE;
+            case "java/lang/Long": return Type.LONG_TYPE;
+            case "java/lang/Float": return Type.FLOAT_TYPE;
+            case "java/lang/Double": return Type.DOUBLE_TYPE;
+            default: return null;
+        }
+    }
+
+    /**
+     * Emits the bytecode part of a legal JLS widening primitive conversion.
+     * byte/short/char/int all occupy an int stack slot, so conversions among
+     * them need no instruction; category-changing conversions use the
+     * corresponding {@code x2y} opcode. Narrowing or boolean/numeric
+     * adaptation is not a legal lambda metafactory adaptation and must not
+     * silently produce malformed bytecode.
+     */
+    private static void primitiveWidening(MethodVisitor mv, Type expected, Type actual) {
+        if (!isWideningPrimitive(expected.getSort(), actual.getSort())) {
+            throw new IllegalArgumentException("unsupported lambda primitive adaptation: " +
+                actual.getClassName() + " -> " + expected.getClassName());
+        }
+        int actualSort = actual.getSort();
+        int expectedSort = expected.getSort();
+        if (actualSort == expectedSort) {
+            return;
+        }
+        if (actualSort == Type.BYTE || actualSort == Type.SHORT ||
+            actualSort == Type.CHAR || actualSort == Type.INT) {
+            switch (expectedSort) {
+                case Type.LONG:
+                    mv.visitInsn(Opcodes.I2L);
+                    break;
+                case Type.FLOAT:
+                    mv.visitInsn(Opcodes.I2F);
+                    break;
+                case Type.DOUBLE:
+                    mv.visitInsn(Opcodes.I2D);
+                    break;
+                default:
+                    break; // byte/short/char/int share the same int stack shape
+            }
+        } else if (actualSort == Type.LONG) {
+            mv.visitInsn(expectedSort == Type.FLOAT ? Opcodes.L2F : Opcodes.L2D);
+        } else if (actualSort == Type.FLOAT) {
+            mv.visitInsn(Opcodes.F2D);
+        }
+    }
+
+    /** Whether {@code actual -> expected} is a JLS widening primitive conversion. */
+    private static boolean isWideningPrimitive(int expectedSort, int actualSort) {
+        if (expectedSort == actualSort) {
+            return true;
+        }
+        switch (actualSort) {
+            case Type.BYTE:
+                return expectedSort == Type.SHORT || expectedSort == Type.INT ||
+                    expectedSort == Type.LONG || expectedSort == Type.FLOAT || expectedSort == Type.DOUBLE;
+            case Type.SHORT:
+            case Type.CHAR:
+                return expectedSort == Type.INT || expectedSort == Type.LONG ||
+                    expectedSort == Type.FLOAT || expectedSort == Type.DOUBLE;
+            case Type.INT:
+                return expectedSort == Type.LONG || expectedSort == Type.FLOAT || expectedSort == Type.DOUBLE;
+            case Type.LONG:
+                return expectedSort == Type.FLOAT || expectedSort == Type.DOUBLE;
+            case Type.FLOAT:
+                return expectedSort == Type.DOUBLE;
+            default:
+                return false;
         }
     }
 

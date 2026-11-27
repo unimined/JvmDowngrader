@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,6 +69,12 @@ public final class RetroTypes {
 
     /** classpath location of hand-authored gained-call rows — same format, unioned over the derived table */
     public static final String GAINED_CALLS_MANUAL_RESOURCE = "META-INF/jvmdg/gained-calls-manual";
+
+    /** package directory shading copies these tables into, next to this runtime class */
+    private static final String RUNTIME_RESOURCE_DIR = "xyz/wagyourtail/jvmdg/stub/runtime/";
+
+    /** this class's unshaded internal name — the suffix a shade prefix prepends */
+    private static final String RUNTIME_CLASS = RUNTIME_RESOURCE_DIR + "RetroTypes";
 
     private RetroTypes() {
     }
@@ -169,6 +176,31 @@ public final class RetroTypes {
 
     /** sentinel for "no generated dispatcher for this context" — a null can't live in a ClassValue */
     private static final Object NO_DISPATCHER = new Object();
+
+    /** sentinel distinct from every valid invocation result, including null */
+    private static final Object NO_NATIVE_GAINED_RESULT = new Object();
+
+    /** sentinel for an interface/member pair with no usable native resolution in this loader */
+    private static final Object NO_NATIVE_GAINED_METHOD = new Object();
+
+    private static final class NativeGained {
+        final Class<?> iface;
+        final java.lang.reflect.Method method;
+
+        NativeGained(Class<?> iface, java.lang.reflect.Method method) {
+            this.iface = iface;
+            this.method = method;
+        }
+    }
+
+    /** context class → {@code "i name desc"} → native resolution; ClassValue-keyed so entries release with the caller's loader */
+    private static final ClassValue<Map<String, Object>> NATIVE_GAINED_METHODS =
+        new ClassValue<Map<String, Object>>() {
+            @Override
+            protected Map<String, Object> computeValue(Class<?> context) {
+                return new ConcurrentHashMap<>();
+            }
+        };
 
     /** one wraps-resource row: {@code stub} = adapter name for the already-adapted passthrough */
     private static final class WrapRow {
@@ -395,9 +427,24 @@ public final class RetroTypes {
         }
     }
 
-    /** {@code <TAB>}-split data rows across every classpath resource at {@code path} */
-    private static List<String[]> readRows(String path, ClassLoader cl) {
-        List<String[]> rows = new ArrayList<>();
+    /**
+     * The package-scoped copy of a legacy {@code META-INF/jvmdg} table for
+     * this runtime class. Static shading relocates this class to
+     * {@code <prefix>/xyz/wagyourtail/…/RetroTypes}; emitting the tables at
+     * the same relative prefix keeps independently shaded jars from unioning
+     * dozens of copies of the same global tables inside one classloader.
+     */
+    private static String scopedResourcePath(String path) {
+        String className = RetroTypes.class.getName().replace('.', '/');
+        String prefix = "";
+        if (className.endsWith(RUNTIME_CLASS)) {
+            prefix = className.substring(0, className.length() - RUNTIME_CLASS.length());
+        }
+        return prefix + RUNTIME_RESOURCE_DIR + path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    /** Reads non-comment lines from every classpath resource at {@code path} into {@code uniqueLines}. */
+    private static void readResourceLines(String path, ClassLoader cl, Set<String> uniqueLines) {
         try {
             Enumeration<URL> resources = cl.getResources(path);
             while (resources.hasMoreElements()) {
@@ -409,7 +456,7 @@ public final class RetroTypes {
                         if (line.isEmpty() || line.startsWith("#")) {
                             continue;
                         }
-                        rows.add(line.split("\t"));
+                        uniqueLines.add(line);
                     }
                 } catch (IOException e) {
                     throw new IllegalStateException("failed reading " + path + " from " + url, e);
@@ -417,6 +464,22 @@ public final class RetroTypes {
             }
         } catch (IOException e) {
             throw new IllegalStateException("failed reading " + path, e);
+        }
+    }
+
+    /**
+     * {@code <TAB>}-split data rows across the package-scoped shaded table
+     * and the legacy global {@code META-INF} table. New shaded artifacts
+     * carry only the scoped copy; the global path remains a compatibility
+     * and manual-override input for older artifacts and unshaded api jars.
+     */
+    private static List<String[]> readRows(String path, ClassLoader cl) {
+        Set<String> uniqueLines = new LinkedHashSet<>();
+        readResourceLines(scopedResourcePath(path), cl, uniqueLines);
+        readResourceLines(path, cl, uniqueLines);
+        List<String[]> rows = new ArrayList<>(uniqueLines.size());
+        for (String line : uniqueLines) {
+            rows.add(line.split("\t"));
         }
         return rows;
     }
@@ -600,8 +663,12 @@ public final class RetroTypes {
      */
     public static Object gainedCall(String i, String member, Object self, Object[] args, int ceiling,
                                     Class<?> context) throws Throwable {
-        RESOURCES.get();
         ClassLoader cl = context.getClassLoader();
+        Object nativeResult = tryNativeGainedCall(i, member, self, args, context, cl);
+        if (nativeResult != NO_NATIVE_GAINED_RESULT) {
+            return nativeResult;
+        }
+        RESOURCES.get();
         Map<String, List<GainedRow>> byMember = GAINED_CALLS.get(i);
         List<GainedRow> rows = byMember == null ? null : byMember.get(member);
         if (rows != null && self != null) {
@@ -640,6 +707,67 @@ public final class RetroTypes {
             i.replace('/', '.') + "." + member + " unresolved for " +
                 (self == null ? "null" : self.getClass().getName()) + " at ceiling " + ceiling);
         throw ame;
+    }
+
+    private static Object tryNativeGainedCall(String i, String member, Object self, Object[] args,
+                                              Class<?> context, ClassLoader cl) throws Throwable {
+        if (self == null) {
+            return NO_NATIVE_GAINED_RESULT;
+        }
+        String key = i + " " + member;
+        Map<String, Object> cache = NATIVE_GAINED_METHODS.get(context);
+        Object cached = cache.get(key);
+        if (cached == null) {
+            cached = resolveNativeGained(i, member, cl);
+            Object raced = cache.putIfAbsent(key, cached);
+            if (raced != null) {
+                cached = raced;
+            }
+        }
+        if (cached == NO_NATIVE_GAINED_METHOD) {
+            return NO_NATIVE_GAINED_RESULT;
+        }
+        NativeGained nativeGained = (NativeGained) cached;
+        if (!nativeGained.iface.isInstance(self)) {
+            return NO_NATIVE_GAINED_RESULT;
+        }
+        try {
+            return nativeGained.method.invoke(self, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            return NO_NATIVE_GAINED_RESULT;
+        }
+    }
+
+    private static Object resolveNativeGained(String i, String member, ClassLoader cl) {
+        int sp = member.indexOf(' ');
+        if (sp <= 0) {
+            return NO_NATIVE_GAINED_METHOD;
+        }
+        try {
+            Class<?> iface = Class.forName(i.replace('/', '.'), false, cl);
+            String name = member.substring(0, sp);
+            Class<?>[] params = paramClasses(member.substring(sp + 1), cl);
+            java.lang.reflect.Method m;
+            try {
+                m = iface.getMethod(name, params);
+            } catch (Throwable publicMiss) {
+                try {
+                    m = iface.getDeclaredMethod(name, params);
+                } catch (Throwable declaredMiss) {
+                    return NO_NATIVE_GAINED_METHOD;
+                }
+            }
+            try {
+                m.setAccessible(true);
+            } catch (RuntimeException e) {
+                // strong encapsulation — invoke may still work for a public member
+            }
+            return new NativeGained(iface, m);
+        } catch (Throwable resolutionFailure) {
+            return NO_NATIVE_GAINED_METHOD;
+        }
     }
 
     /**

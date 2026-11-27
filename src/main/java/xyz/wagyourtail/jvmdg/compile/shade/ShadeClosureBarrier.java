@@ -202,6 +202,22 @@ public class ShadeClosureBarrier implements StageHook {
         }
     }
 
+    /** {@code RetroTypes} runtime tables relocate beside the prefixed runtime class; keep in sync with its reader. */
+    private static final String RETRO_TYPES_RESOURCE_DIR = "xyz/wagyourtail/jvmdg/stub/runtime/";
+
+    private static boolean isRetroTypesResource(String resource) {
+        return resource.equals(RetroTypes.RESOURCE) ||
+            resource.equals(RetroTypes.WRAP_RESOURCE) ||
+            resource.equals(RetroTypes.GAINED_RESOURCE) ||
+            resource.equals(RetroTypes.GAINED_MANUAL_RESOURCE) ||
+            resource.equals(RetroTypes.GAINED_CALLS_RESOURCE) ||
+            resource.equals(RetroTypes.GAINED_CALLS_MANUAL_RESOURCE);
+    }
+
+    private static String retroTypesResourcePath(String prefix, String resource) {
+        return prefix + RETRO_TYPES_RESOURCE_DIR + resource.substring(resource.lastIndexOf('/') + 1);
+    }
+
     /** Api resource copies for one slot — signature files never carried. */
     private void emitResources(TransformContext ctx, int position, Set<String> resources, SimpleRemapper remapper) {
         for (String resource : new TreeSet<String>(resources)) {
@@ -252,7 +268,16 @@ public class ShadeClosureBarrier implements StageHook {
                             ctx.emitResource(context.prefix + resource, bytes);
                             break;
                         }
-                        ctx.emitResource(resource, bytes);
+                        if (isRetroTypesResource(resource)) {
+                            // Fixed META-INF names collide across independently
+                            // shaded jars in one classloader. Emit each copy in
+                            // the same relocated package as its RetroTypes
+                            // runtime; the reader still accepts legacy global
+                            // tables for older artifacts and manual overrides.
+                            ctx.emitResource(retroTypesResourcePath(context.prefix, resource), bytes);
+                        } else {
+                            ctx.emitResource(resource, bytes);
+                        }
                         break;
                     }
                 } catch (IOException e) {
@@ -532,11 +557,17 @@ public class ShadeClosureBarrier implements StageHook {
     static final class ReflRow {
         final String owner;      // JDK owner the row emulates — usedOwners matching
         final String matchName;  // owner or owner.name — Shade-Keep-Reflection matching
+        final int since;         // class-file version the emulated type/member first appeared at
         final List<FullyQualifiedMemberNameAndDesc> impls = new ArrayList<FullyQualifiedMemberNameAndDesc>();
 
         ReflRow(String owner, String matchName) {
+            this(owner, matchName, -1);
+        }
+
+        ReflRow(String owner, String matchName, int since) {
             this.owner = owner;
             this.matchName = matchName;
+            this.since = since;
         }
     }
 
@@ -571,7 +602,7 @@ public class ShadeClosureBarrier implements StageHook {
     static ReflRow parseReflRow(String line) {
         String[] cols = line.split("\t", -1);
         if (cols.length == 4 && "T".equals(cols[0])) {
-            ReflRow row = new ReflRow(cols[1], cols[1]);
+            ReflRow row = new ReflRow(cols[1], cols[1], Integer.parseInt(cols[3]));
             row.impls.add(FullyQualifiedMemberNameAndDesc.of(Type.getObjectType(cols[2])));
             return row;
         }

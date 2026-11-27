@@ -4,9 +4,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -556,6 +561,53 @@ public class TestRetroTypes {
             wrapped.getClass().getName());
         // adapter-typed objects pass through unwrapped
         assertSame(wrapped, wrap.invoke(null, wrapped));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void duplicateRowsAcrossResourcesAreDeduplicated(@TempDir Path dir) throws Exception {
+        String resource = "META-INF/jvmdg/test-duplicate-rows";
+        Path first = dir.resolve("first");
+        Path second = dir.resolve("second");
+        Files.createDirectories(first.resolve("META-INF/jvmdg"));
+        Files.createDirectories(second.resolve("META-INF/jvmdg"));
+        Files.write(first.resolve(resource), Arrays.asList("shared\trow", "first\trow", "shared\trow"));
+        Files.write(second.resolve(resource), Arrays.asList("shared\trow", "second\trow"));
+        try (URLClassLoader cl = new URLClassLoader(new URL[]{
+            first.toUri().toURL(), second.toUri().toURL()
+        }, null)) {
+            Method readRows = RetroTypes.class.getDeclaredMethod("readRows", String.class, ClassLoader.class);
+            readRows.setAccessible(true);
+            List<String[]> rows = (List<String[]>) readRows.invoke(null, resource, cl);
+            assertEquals(3, rows.size(), "exact duplicate rows must be retained only once");
+            assertEquals("shared", rows.get(0)[0]);
+            assertEquals("first", rows.get(1)[0]);
+            assertEquals("second", rows.get(2)[0]);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void packageScopedRowsAreReadBeforeLegacyGlobalRows(@TempDir Path dir) throws Exception {
+        String legacy = "META-INF/jvmdg/test-scoped-rows";
+        String scoped = "xyz/wagyourtail/jvmdg/stub/runtime/test-scoped-rows";
+        Path first = dir.resolve("first");
+        Path second = dir.resolve("second");
+        Files.createDirectories(first.resolve("xyz/wagyourtail/jvmdg/stub/runtime"));
+        Files.createDirectories(second.resolve("META-INF/jvmdg"));
+        Files.write(first.resolve(scoped), Arrays.asList("scoped\trow", "shared\trow"));
+        Files.write(second.resolve(legacy), Arrays.asList("legacy\trow", "shared\trow"));
+        try (URLClassLoader cl = new URLClassLoader(new URL[]{
+            first.toUri().toURL(), second.toUri().toURL()
+        }, null)) {
+            Method readRows = RetroTypes.class.getDeclaredMethod("readRows", String.class, ClassLoader.class);
+            readRows.setAccessible(true);
+            List<String[]> rows = (List<String[]>) readRows.invoke(null, legacy, cl);
+            assertEquals(3, rows.size(), "scoped and legacy resources merge with exact duplicates collapsed");
+            assertEquals("scoped", rows.get(0)[0], "the runtime package-scoped table wins ordering");
+            assertEquals("shared", rows.get(1)[0]);
+            assertEquals("legacy", rows.get(2)[0], "legacy META-INF rows remain a compatibility input");
+        }
     }
 
     @Test

@@ -129,6 +129,28 @@ public class TestNoIndy {
         return null;
     }
 
+    private static MethodNode sam(ClassNode n, String name, String desc) {
+        for (MethodNode m : n.methods) {
+            if (m.name.equals(name) && m.desc.equals(desc)) return m;
+        }
+        return null;
+    }
+
+    @Test
+    public void indyInClassAtOrBelowTargetStillRunsNoIndySweep() throws Exception {
+        for (int inputVersion : new int[]{Opcodes.V11, Opcodes.V1_7}) {
+            ClassNode caller = node(inputVersion, Opcodes.ACC_PUBLIC,
+                "t/SameVersionCaller" + inputVersion);
+            MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()V");
+            m.instructions.add(new InvokeDynamicInsnNode("run", "()V", USER_BSM));
+            m.instructions.add(new InsnNode(Opcodes.RETURN));
+            caller.methods.add(m);
+
+            Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+            assertNoIndyOrCondy(out);
+        }
+    }
+
     @Test
     public void lambdaIndyDesugarsViaUnionRegistry() throws Exception {
         ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/Caller");
@@ -147,6 +169,263 @@ public class TestNoIndy {
             "caller-side lambda factory method must be emitted");
         assertTrue(out.keySet().stream().anyMatch(k -> k.startsWith("t/Caller$")),
             "lambda impl class must be emitted via ctx.extras: " + out.keySet());
+    }
+
+    @Test
+    public void lambdaPrimitiveReturnWideningIsEmitted() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/PrimitiveCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/DoubleSupplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("getAsDouble", "()Lt/DoubleSupplier;", METAFACTORY,
+            Type.getType("()D"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "pendingCount", "()I", false),
+            Type.getType("()D")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        ClassNode impl = out.get("t/PrimitiveCaller$1");
+        assertNotNull(impl, "lambda impl class must be emitted: " + out.keySet());
+        MethodNode sam = null;
+        for (MethodNode mn : impl.methods) {
+            if (mn.name.equals("getAsDouble") && mn.desc.equals("()D")) {
+                sam = mn;
+            }
+        }
+        assertNotNull(sam, "DoubleSupplier SAM implementation missing");
+        boolean sawI2d = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn.getOpcode() == Opcodes.I2D) {
+                sawI2d = true;
+            }
+        }
+        assertTrue(sawI2d, "int implementation result must be widened before dreturn");
+    }
+
+    @Test
+    public void privateInterfaceLambdaHandleUsesInterfaceInvoke() throws Exception {
+        ClassNode itf = node(Opcodes.V12, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+            "t/PrivateItf");
+        MethodNode priv = method(Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC, "priv", "()Ljava/lang/String;");
+        priv.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
+        priv.instructions.add(new InsnNode(Opcodes.ARETURN));
+        itf.methods.add(priv);
+        MethodNode factorySite = method(Opcodes.ACC_PUBLIC, "supplier", "()Ljava/util/function/Supplier;");
+        factorySite.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        factorySite.instructions.add(new InvokeDynamicInsnNode("get",
+            "(Lt/PrivateItf;)Ljava/util/function/Supplier;", METAFACTORY,
+            Type.getType("()Ljava/lang/Object;"),
+            new Handle(Opcodes.H_INVOKEINTERFACE, "t/PrivateItf", "priv", "()Ljava/lang/String;", true),
+            Type.getType("()Ljava/lang/String;")));
+        factorySite.instructions.add(new InsnNode(Opcodes.ARETURN));
+        itf.methods.add(factorySite);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V1_8, itf);
+        assertNoIndyOrCondy(out);
+        ClassNode impl = out.get("t/PrivateItf$1");
+        assertNotNull(impl, "lambda impl class must be emitted: " + out.keySet());
+        MethodNode sam = null;
+        for (MethodNode mn : impl.methods) {
+            if (mn.name.equals("get") && mn.desc.equals("()Ljava/lang/String;")) {
+                sam = mn;
+            }
+        }
+        assertNotNull(sam, "supplier SAM implementation missing");
+        boolean sawInterfaceCall = false;
+        boolean sawSpecialCall = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn instanceof MethodInsnNode && ((MethodInsnNode) insn).name.equals("priv")) {
+                sawInterfaceCall |= insn.getOpcode() == Opcodes.INVOKEINTERFACE;
+                sawSpecialCall |= insn.getOpcode() == Opcodes.INVOKESPECIAL;
+            }
+        }
+        assertTrue(sawInterfaceCall, "same-owner private interface implementation must use invokeinterface");
+        assertFalse(sawSpecialCall, "generated sibling cannot invokespecial an indirect/non-implemented interface");
+    }
+
+    @Test
+    public void lambdaValueResultCanBeDiscardedForVoidSam() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/VoidCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/Runnable;");
+        m.instructions.add(new InvokeDynamicInsnNode("run", "()Lt/Runnable;", METAFACTORY,
+            Type.getType("()V"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "add", "()Z", false),
+            Type.getType("()V")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        ClassNode impl = out.get("t/VoidCaller$1");
+        assertNotNull(impl, "lambda impl class must be emitted: " + out.keySet());
+        MethodNode sam = null;
+        for (MethodNode mn : impl.methods) {
+            if (mn.name.equals("run") && mn.desc.equals("()V")) {
+                sam = mn;
+            }
+        }
+        assertNotNull(sam, "void SAM implementation missing");
+        boolean sawPop = false;
+        boolean sawReturn = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn.getOpcode() == Opcodes.POP) {
+                sawPop = true;
+            }
+            if (insn.getOpcode() == Opcodes.RETURN) {
+                sawReturn = true;
+            }
+        }
+        assertTrue(sawPop && sawReturn, "value-returning implementation must pop its result before returning void");
+    }
+
+    @Test
+    public void lambdaConstructorResultUsesConstructedType() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/CtorCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/Supplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("get", "()Lt/Supplier;", METAFACTORY,
+            Type.getType("()Ljava/lang/Object;"),
+            new Handle(Opcodes.H_NEWINVOKESPECIAL, "java/util/ArrayList", "<init>", "()V", false),
+            Type.getType("()Ljava/lang/Object;")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        ClassNode impl = out.get("t/CtorCaller$1");
+        assertNotNull(impl, "lambda impl class must be emitted: " + out.keySet());
+        MethodNode sam = null;
+        for (MethodNode mn : impl.methods) {
+            if (mn.name.equals("get") && mn.desc.equals("()Ljava/lang/Object;")) {
+                sam = mn;
+            }
+        }
+        assertNotNull(sam, "supplier SAM implementation missing");
+        boolean sawAreturn = false;
+        boolean sawObjectResult = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn.getOpcode() == Opcodes.ARETURN) {
+                sawAreturn = true;
+            }
+            if (insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.equals("java/util/ArrayList")) {
+                sawObjectResult = true;
+            }
+        }
+        assertTrue(sawObjectResult && sawAreturn, "constructor method reference must return the constructed object");
+    }
+
+    @Test
+    public void lambdaPrimitiveReturnBoxesBeforeReferenceReturn() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/BoxingCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/Supplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("get", "()Lt/Supplier;", METAFACTORY,
+            Type.getType("()Ljava/lang/Object;"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "pendingCount", "()I", false),
+            Type.getType("()Ljava/lang/Object;")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        MethodNode sam = sam(out.get("t/BoxingCaller$1"), "get", "()Ljava/lang/Object;");
+        assertNotNull(sam, "supplier SAM implementation missing");
+        boolean sawBox = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) insn;
+                sawBox |= call.owner.equals("java/lang/Integer") && call.name.equals("valueOf");
+            }
+        }
+        assertTrue(sawBox, "int implementation result must be boxed before areturn as Object");
+    }
+
+    @Test
+    public void lambdaExactPrimitiveWrapperBoxesWithoutWideningOpcode() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/ExactBoxCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/Supplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("get", "()Lt/Supplier;", METAFACTORY,
+            Type.getType("()Ljava/lang/Float;"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "degrees", "()F", false),
+            Type.getType("()Ljava/lang/Float;")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        MethodNode sam = sam(out.get("t/ExactBoxCaller$1"), "get", "()Ljava/lang/Float;");
+        assertNotNull(sam, "supplier SAM implementation missing");
+        boolean sawBox = false;
+        boolean sawWidening = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn.getOpcode() == Opcodes.F2D || insn.getOpcode() == Opcodes.F2L ||
+                insn.getOpcode() == Opcodes.L2D || insn.getOpcode() == Opcodes.L2F) {
+                sawWidening = true;
+            }
+            if (insn instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) insn;
+                sawBox |= call.owner.equals("java/lang/Float") && call.name.equals("valueOf") &&
+                    call.desc.equals("(F)Ljava/lang/Float;");
+            }
+        }
+        assertTrue(sawBox, "float result must be boxed with Float.valueOf(float)");
+        assertFalse(sawWidening, "identity primitive conversion must not emit a widening opcode");
+    }
+
+    @Test
+    public void lambdaCharacterReturnUnboxesBeforeWidening() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/CharacterCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/IntSupplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("getAsInt", "()Lt/IntSupplier;", METAFACTORY,
+            Type.getType("()I"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "letter", "()Ljava/lang/Character;", false),
+            Type.getType("()I")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        MethodNode sam = sam(out.get("t/CharacterCaller$1"), "getAsInt", "()I");
+        assertNotNull(sam, "int supplier SAM implementation missing");
+        boolean sawCharUnbox = false;
+        boolean sawNumberInt = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) insn;
+                sawCharUnbox |= call.owner.equals("java/lang/Character") && call.name.equals("charValue");
+                sawNumberInt |= call.owner.equals("java/lang/Number") && call.name.equals("intValue");
+            }
+        }
+        assertTrue(sawCharUnbox, "Character result must unbox through charValue");
+        assertFalse(sawNumberInt, "Character is not a Number and cannot use Number.intValue");
+    }
+
+    @Test
+    public void lambdaObjectReturnCastsToBaseWrapperBeforeUnboxing() throws Exception {
+        ClassNode caller = node(Opcodes.V12, Opcodes.ACC_PUBLIC, "t/ObjectNumericCaller");
+        MethodNode m = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "get", "()Lt/IntSupplier;");
+        m.instructions.add(new InvokeDynamicInsnNode("getAsInt", "()Lt/IntSupplier;", METAFACTORY,
+            Type.getType("()I"),
+            new Handle(Opcodes.H_INVOKESTATIC, "t/Impl", "boxed", "()Ljava/lang/Object;", false),
+            Type.getType("()I")));
+        m.instructions.add(new InsnNode(Opcodes.ARETURN));
+        caller.methods.add(m);
+
+        Map<String, ClassNode> out = downgrade(Opcodes.V11, caller);
+        assertNoIndyOrCondy(out);
+        MethodNode sam = sam(out.get("t/ObjectNumericCaller$1"), "getAsInt", "()I");
+        assertNotNull(sam, "int supplier SAM implementation missing");
+        boolean sawNumberCast = false;
+        boolean sawIntUnbox = false;
+        for (AbstractInsnNode insn : sam.instructions) {
+            if (insn instanceof TypeInsnNode && insn.getOpcode() == Opcodes.CHECKCAST) {
+                sawNumberCast |= ((TypeInsnNode) insn).desc.equals("java/lang/Number");
+            }
+            if (insn instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) insn;
+                sawIntUnbox |= call.owner.equals("java/lang/Number") && call.name.equals("intValue");
+            }
+        }
+        assertTrue(sawNumberCast && sawIntUnbox,
+            "Object result must be cast to Number before numeric unboxing");
     }
 
     @Test
@@ -202,6 +481,7 @@ public class TestNoIndy {
         assertTrue(impl.interfaces.contains("java/io/Serializable"), "impl must implement Serializable: " + impl.interfaces);
         assertTrue(impl.fields.stream().anyMatch(f -> f.name.equals("instantiatedMethodType")),
             "instantiatedMethodType field missing");
+        assertFalse(hasMethodTypeLdc(impl), "instantiatedMethodType must not need a CONSTANT_MethodType ldc");
         assertTrue(hasMethod(impl, "writeReplace", "()Ljava/lang/Object;"), "writeReplace missing");
         assertNull(find(impl, "readObject"), "serializable impl must not get hostile readObject");
         ClassNode callerOut = out.get("t/SerCaller");
@@ -221,6 +501,20 @@ public class TestNoIndy {
             }
         }
         assertTrue(callsFactory, "$deserializeLambda$ must dispatch to the lambda factory");
+    }
+
+    private static boolean hasMethodTypeLdc(ClassNode n) {
+        for (MethodNode mn : n.methods) {
+            for (AbstractInsnNode insn : mn.instructions) {
+                if (insn instanceof LdcInsnNode) {
+                    Object cst = ((LdcInsnNode) insn).cst;
+                    if (cst instanceof Type && ((Type) cst).getSort() == Type.METHOD) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean hasMethod(ClassNode n, String name, String desc) {

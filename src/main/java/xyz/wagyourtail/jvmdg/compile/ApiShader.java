@@ -132,7 +132,7 @@ public class ApiShader {
                     Manifest mf = jf.getManifest();
                     if (mf != null) {
                         String target = mf.getMainAttributes().getValue(ManifestUtils.DOWNGRADE_TARGET);
-                        if (target != null && flags.classVersion >= Integer.parseInt(target)) {
+                        if (target != null && flags.classVersion >= Integer.parseInt(target) && !flags.noIndy) {
                             downgradedApis.add(file.toPath());
                             continue;
                         }

@@ -33,6 +33,15 @@ public final class MethodAnalyses implements StageScoped {
         return byMethod.computeIfAbsent(method, k -> new MethodAnalysis(owner, k));
     }
 
+    /**
+     * Drops {@code method}'s memoized analysis after a consumer has captured
+     * what it needs and before the rewrite loop mutates the instruction list.
+     * The next consumer re-analyzes the post-mutation shape.
+     */
+    public void invalidate(MethodNode method) {
+        byMethod.remove(method);
+    }
+
     /** The run's store, or {@code null} when nothing has been analyzed yet. */
     public static MethodAnalyses get(TransformContext ctx) {
         return (MethodAnalyses) ctx.data.get(KEY);
