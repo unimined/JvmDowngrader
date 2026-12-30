@@ -544,7 +544,7 @@ public class ArrayVarHandle extends J_L_I_VarHandle {
     public final Object getAndSet(Object owner, int index, Object newValue) {
 
         checkCoord(owner, index, newValue == null ? null : newValue.getClass(), false, true);
-        return unsafe.getAndSetObject(arrayView(owner), viewOffset(owner, index), index);
+        return unsafe.getAndSetObject(arrayView(owner), viewOffset(owner, index), newValue);
     }
 
     public final boolean getAndSet(Object owner, int index, boolean newValue) {
